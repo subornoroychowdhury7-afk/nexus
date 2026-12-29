@@ -55,9 +55,7 @@ class NexusTaskManager:
     ) -> None:
         with self._tasks_lock:
             task = self._tasks.get(task_id)
-            if task is None:
-                return
-            if owner_id is not None and task.get("owner_id") != str(owner_id):
+            if task is None or not owner_id or task.get("owner_id") != str(owner_id):
                 return
             task["status"] = status
             task["updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -69,19 +67,20 @@ class NexusTaskManager:
     def get_task(
         self, task_id: Optional[str], owner_id: Optional[str] = None
     ) -> Optional[Dict[str, Any]]:
-        if not task_id:
+        if not task_id or not owner_id:
             return None
         with self._tasks_lock:
             task = self._tasks.get(task_id)
-            if task is None:
-                return None
-            if owner_id is not None and task.get("owner_id") != str(owner_id):
+            if task is None or task.get("owner_id") != str(owner_id):
                 return None
             return dict(task)
 
     def list_tasks(self, limit: int = 50, owner_id: Optional[str] = None):
+        if not owner_id:
+            return []
         with self._tasks_lock:
-            tasks = list(self._tasks.values())
-        if owner_id is not None:
-            tasks = [task for task in tasks if task.get("owner_id") == str(owner_id)]
+            tasks = [
+                task for task in self._tasks.values()
+                if task.get("owner_id") == str(owner_id)
+            ]
         return list(reversed(tasks[-max(1, int(limit)):]))
