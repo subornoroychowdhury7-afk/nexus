@@ -105,7 +105,7 @@ NEXUS supports two modes:
 The repository includes `render.yaml`, `chroma/Dockerfile`, and `chroma/start.sh` for a two-service Render setup:
 
 - `nexus-app`: public Streamlit web service.
-- `nexus-chroma`: private Chroma server with a 1 GB persistent disk mounted at `/chroma/chroma`.
+- `nexus-chroma`: private Chroma server with a 1 GB persistent disk mounted at `/data`.
 - The Streamlit app connects to Chroma using the private service hostname and port.
 - When the Streamlit app first connects, it imports only missing starter report IDs from `data/approved_reports_seed.json`. Existing approved reports are never overwritten; additional archive records remain untouched.
 
@@ -119,7 +119,7 @@ The repository includes `render.yaml`, `chroma/Dockerfile`, and `chroma/start.sh
 6. Run a mission, approve its report, then export an approved-memory backup from **Memory library**.
 7. Verify persistence by restarting/redeploying the Chroma service and confirming that the report count and a known report remain available.
 
-The included Blueprint uses Render's Starter plan for the Streamlit web app and Standard plan for the private Chroma service (1 CPU / 2 GB RAM), plus a 1 GB persistent disk. Chroma's deployment guidance recommends at least about 2 GB of RAM, so the smaller Starter plan is not used for the database. Check Render's current pricing and disk limits before deploying. Persistent disks preserve files only under their mount path, are attached to a single service instance, and have deployment/availability trade-offs. The Chroma service is private so it is not directly exposed to public traffic. The official Chroma image runs its native server process; the Python Streamlit app seeds the starter records over the private HTTP connection. For a higher-assurance deployment, also schedule backups and test restoration regularly.
+The included Blueprint uses Render's Starter plan for the Streamlit web app and Standard plan for the private Chroma service (1 CPU / 2 GB RAM), plus a 1 GB persistent disk. Chroma's deployment guidance recommends at least about 2 GB of RAM, so the smaller Starter plan is not used for the database. Check Render's current pricing and disk limits before deploying. Persistent disks preserve files only under their mount path, are attached to a single service instance, and have deployment/availability trade-offs. The Chroma service is private so it is not directly exposed to public traffic. The pinned v1.x image keeps its default server command and stores data under `/data`, where Render mounts the persistent disk. The Python Streamlit app seeds starter records over the private HTTP connection. The legacy `IS_PERSISTENT`, `PERSIST_DIRECTORY`, and `ANONYMIZED_TELEMETRY` environment variables are intentionally not set for Chroma v1.x. For a higher-assurance deployment, also schedule backups and test restoration regularly.
 
 ### Chroma configuration variables
 
