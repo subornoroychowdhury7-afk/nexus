@@ -69,6 +69,52 @@ class ChromaMemoryStoreTests(unittest.TestCase):
             self.assertEqual([item["id"] for item in restored], ["approved-1"])
             self.assertIn("tomato leaf classification", restored[0]["document"])
 
+    def test_seed_adds_only_missing_or_nonapproved_ids(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = NexusMemoryStore(persist_dir=temp_dir)
+            store.save_memory(
+                "already-approved",
+                "The live approved document must remain unchanged.",
+                {"type": "approved_final_report"},
+            )
+            store.save_memory(
+                "legacy-id",
+                "An old record with the same ID but not approved.",
+                {"type": "legacy"},
+            )
+
+            imported = store.seed_missing_approved_memories(
+                [
+                    {
+                        "id": "already-approved",
+                        "document": "The starter snapshot must not overwrite this document.",
+                        "metadata": {"type": "approved_final_report"},
+                    },
+                    {
+                        "id": "legacy-id",
+                        "document": "The verified approved report replaces the legacy record.",
+                        "metadata": {"type": "approved_final_report"},
+                    },
+                    {
+                        "id": "new-id",
+                        "document": "A new starter approved report.",
+                        "metadata": {"type": "approved_final_report"},
+                    },
+                ]
+            )
+
+            self.assertEqual(imported, 2)
+            by_id = {item["id"]: item["document"] for item in store.list_approved_memories()}
+            self.assertEqual(
+                by_id["already-approved"],
+                "The live approved document must remain unchanged.",
+            )
+            self.assertEqual(
+                by_id["legacy-id"],
+                "The verified approved report replaces the legacy record.",
+            )
+            self.assertEqual(by_id["new-id"], "A new starter approved report.")
+
 
 if __name__ == "__main__":
     unittest.main()
