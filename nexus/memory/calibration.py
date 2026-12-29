@@ -45,7 +45,7 @@ def score_threshold(samples: Iterable[Dict[str, Any]], threshold: float) -> Dict
         else 0.0
     )
     return {
-        "threshold": round(float(threshold), 6),
+        "threshold": float(threshold),
         "true_positives": tp,
         "false_positives": fp,
         "true_negatives": tn,
