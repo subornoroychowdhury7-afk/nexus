@@ -1,4 +1,6 @@
+import os
 import unittest
+from unittest.mock import patch
 
 from nexus.memory.vector_store import (
     DEFAULT_APPROVED_MEMORY_MAX_DISTANCE,
@@ -95,12 +97,14 @@ class MemoryRetrievalTests(unittest.TestCase):
         store = NexusMemoryStore.__new__(NexusMemoryStore)
         store.collection = FakeCollection()
 
-        results = store.query_memories(
-            "plant disease detection using leaf images",
-            n_results=4,
-            max_distance=get_approved_memory_max_distance(),
-            approved_only=True,
-        )
+        with patch.dict(os.environ):
+            os.environ.pop("NEXUS_MEMORY_MAX_DISTANCE", None)
+            results = store.query_memories(
+                "plant disease detection using leaf images",
+                n_results=4,
+                max_distance=get_approved_memory_max_distance(),
+                approved_only=True,
+            )
 
         assert [item["id"] for item in results] == ["plant-report"]
         assert results[0]["document"] == "plant disease detection report"
@@ -109,12 +113,14 @@ class MemoryRetrievalTests(unittest.TestCase):
         store = NexusMemoryStore.__new__(NexusMemoryStore)
         store.collection = FakeCollection()
 
-        results = store.query_memories(
-            "electricity consumption forecasting",
-            n_results=4,
-            max_distance=get_approved_memory_max_distance(),
-            approved_only=True,
-        )
+        with patch.dict(os.environ):
+            os.environ.pop("NEXUS_MEMORY_MAX_DISTANCE", None)
+            results = store.query_memories(
+                "electricity consumption forecasting",
+                n_results=4,
+                max_distance=get_approved_memory_max_distance(),
+                approved_only=True,
+            )
 
         assert [item["id"] for item in results] == ["electricity-report"]
 
@@ -124,6 +130,12 @@ class MemoryRetrievalTests(unittest.TestCase):
         assert get_approved_memory_max_distance("not-a-number") == 1.0
         assert get_approved_memory_max_distance("-1") == 1.0
         assert get_approved_memory_max_distance("inf") == 1.0
+
+        # Exercise the actual environment lookup used by the Streamlit app.
+        with patch.dict(os.environ, {"NEXUS_MEMORY_MAX_DISTANCE": "0.8"}):
+            assert get_approved_memory_max_distance() == 0.8
+        with patch.dict(os.environ, {"NEXUS_MEMORY_MAX_DISTANCE": "invalid"}):
+            assert get_approved_memory_max_distance() == 1.0
 
     def test_blank_query_returns_no_results(self):
         store = NexusMemoryStore.__new__(NexusMemoryStore)
