@@ -1,120 +1,227 @@
-# NEXUS — Multi-Agent Orchestration System
+# NEXUS — Multi-Agent AI Workbench
 
-NEXUS is a LangGraph-based multi-agent workflow prototype. A Gemini-backed supervisor delegates work to specialist agents, a reviewer evaluates the assembled output, and a Streamlit control deck exposes task execution, human review and approved-report memory.
+NEXUS turns an everyday question or work request into a structured report through a coordinated team of AI agents. A person describes the mission, NEXUS checks its approved-report memory, specialist agents prepare and analyze the work, a human can inspect the draft, and a Reviewer checks it before an approved report is archived for future use.
 
-> Project status: Active prototype. The Streamlit launch button invokes the actual LangGraph workflow. The reviewer checkpoint is resumable within the running Streamlit process. This is not yet a production deployment.
+> **Project status: active prototype / portfolio project.** NEXUS demonstrates multi-agent orchestration, human-in-the-loop review, semantic memory retrieval and an accessible Streamlit workflow. It is not a production-grade research service. See the limits below.
 
-## Architecture
+## What happens from start to finish?
 
-~~~text
-New user mission
-    |
-    v
-ChromaDB semantic retrieval (approved reports only)
-    |
-    +----> Relevant memory context
-    |            |
-    v            v
-Supervisor -> Researcher -> Analyst -> Human approval -> Reviewer
-                                                     |
-                                                     v
-                                              Approved report
-                                                     |
-                                                     v
-                                                ChromaDB
-~~~
+```text
+You describe a mission in everyday language
+                    |
+                    v
+      Search approved reports in memory
+                    |
+             relevant context
+                    |
+                    v
+       Supervisor coordinates the work
+                    |
+          +---------+---------+
+          |                   |
+          v                   v
+      Researcher            Analyst
+   prepares briefing     examines and structures
+          |                the findings
+          +---------+---------+
+                    |
+                    v
+       You inspect the draft and may
+          send guidance to the Reviewer
+                    |
+                    v
+                Reviewer
+                    |
+          +---------+---------+
+          |                   |
+          v                   v
+   Needs revision          Approved
+                              |
+                              v
+                  Save approved final report
+                    in ChromaDB memory
+                              |
+                              v
+                 A later related mission
+                   can retrieve the report
+```
 
-## Current implementation
+### The agents, in plain language
 
-- Orchestration: LangGraph StateGraph with conditional supervisor routing.
-- LLM: Gemini through langchain-google-genai.
-- Specialists: Researcher, Analyst and Reviewer nodes.
-- Human review: The graph pauses before the Reviewer node. Streamlit can resume the same thread and pass optional human guidance.
-- Checkpointing: LangGraph in-memory checkpointer. Checkpoints survive Streamlit reruns while the process remains alive, but are lost when the process restarts.
-- Report archive: Reviewer-approved final reports are saved to ChromaDB.
-- Automatic memory retrieval: Before a new mission starts, NEXUS queries ChromaDB for close matches tagged as approved final reports. The top matches under a configurable L2-distance cutoff are passed into the Researcher and Analyst prompts.
-- Memory visibility: The dashboard shows which archived reports were retrieved for the active mission. Memory Explorer shows ranked search results and their raw Chroma distance.
-- Task tracking: In-process task registry with real status, runtime and execution logs.
+- **Supervisor:** Coordinates the workflow and decides which specialist should act next.
+- **Researcher:** Produces a structured, model-assisted research briefing.
+- **Analyst:** Adds analytical framing, comparisons, data requirements and evaluation methods.
+- **Reviewer:** Checks the combined work for relevance, completeness, consistency and the user's requirements.
+- **You:** Stay in the loop. Inspect the draft and optionally send guidance before the Reviewer runs.
 
-## Memory retrieval behavior
+Reviewer approval is a quality-control step, not a guarantee that every claim has been independently verified.
 
-- Only records with metadata `type=approved_final_report` are eligible for automatic context injection. Older or unrelated records without this metadata are excluded.
-- Retrieval currently uses ChromaDB's default L2 distance and a conservative default cutoff of 1.0. Lower distances indicate closer matches; this is an initial heuristic based on observed in-project examples, not a calibrated relevance probability.
-- Set `NEXUS_MEMORY_MAX_DISTANCE` in the deployment environment to override the cutoff. Invalid, negative, or non-finite values fall back to 1.0.
-- Memory Explorer intentionally shows ranked approved reports without applying the automatic-injection cutoff, so it can be used to inspect borderline matches. Calibrate the cutoff with representative related and unrelated queries before treating it as a general relevance classifier.
-- Up to three matching report snippets are passed to the Researcher and Analyst. Each report is truncated to 4,000 characters to limit prompt growth.
-- If ChromaDB retrieval fails, the mission continues without memory; the failure is written to the execution log.
-- Retrieved memories are contextual references, not verified facts. Agents are instructed not to treat old reports as unquestionable evidence.
+## What is in the Streamlit app?
 
-## Important limitations
+The app is organized around four simple areas:
 
-- The Researcher currently performs LLM-based research synthesis. A live web-search connector is not yet wired into the Researcher node; do not treat its output as verified live research.
-- The Analyst currently performs LLM-based analysis of task context. CSV upload and deterministic Pandas/Scikit-learn execution are not yet connected to the dashboard.
-- The task registry is in process, not a distributed task queue.
-- The Celery configuration is a starting point only. Redis, a production worker, and a persistent task backend must be configured and tested separately.
-- ChromaDB persistence depends on the deployment's filesystem. A local Streamlit filesystem may be ephemeral across redeployments or restarts; use durable external storage for production.
-- Runtime metrics are operational measurements, not a statistically meaningful quality benchmark.
-- Gemini API and model availability depend on configured credentials and model ID.
+1. **Start a mission** — enter a request in everyday language and follow its progress.
+2. **How NEXUS works** — see the end-to-end process and the current capabilities and limitations.
+3. **Memory library** — search approved reports, export or restore a JSON backup, and run the labeled relevance calibration.
+4. **Activity** — view mission statuses and process-level runtime measurements.
+
+The active mission shows which approved reports were retrieved and supplied to the Researcher and Analyst. The execution log and raw agent outputs remain available under technical details.
+
+## Semantic memory
+
+Only reports with metadata `type=approved_final_report` are eligible for automatic memory injection.
+
+- NEXUS uses Chroma's embedding search and L2 distance. A lower distance means a closer vector match; it is **not** a probability or a universal measure of factual relevance.
+- The initial fallback cutoff is `1.0`. Set `NEXUS_MEMORY_MAX_DISTANCE` to override it. Invalid, negative or non-finite values fall back to 1.0.
+- Up to three qualifying reports are passed to the Researcher and Analyst; each document is truncated to 4,000 characters.
+- Memory Explorer displays ranked results without the automatic-retrieval cutoff. It is normal to see Explorer results with distances above 1.0 that are not automatically injected.
+- If memory retrieval is unavailable, NEXUS logs the issue and continues without old context.
+- Retrieved reports are contextual references, not verified facts.
+
+### Archive-specific relevance calibration
+
+The Memory Library includes a benchmark of human-labeled example queries and relevant report IDs in `nexus/memory/relevance_benchmark.json`.
+
+Calibration:
+- queries all approved reports for each benchmark question;
+- compares the returned report IDs with the labeled relevant IDs;
+- evaluates candidate L2 cutoffs using precision, recall and F1;
+- prefers a cutoff that meets the selected precision floor, with F1 and recall used to compare eligible candidates;
+- refuses to recommend a new cutoff when the sample is too small.
+
+The current minimum is 20 query/report pairs, at least five relevant pairs, five unrelated pairs and three complete benchmark queries. These safeguards prevent a tiny example set from being presented as robust calibration.
+
+**Important:** The benchmark is a small, archive-specific starting set, not a universal benchmark. Review and expand the labels whenever the report archive or intended user tasks change. Validate the suggested cutoff on a separate hold-out set before treating it as a dependable production setting. The UI lets you apply a suggestion for the current browser session and displays the environment setting to copy into deployment configuration; it does not silently change the production default.
+
+## Durable Chroma storage
+
+NEXUS supports two modes:
+
+- **Local mode:** `NexusMemoryStore` uses Chroma's `PersistentClient` at `NEXUS_CHROMA_PATH` (or `data/chroma_db`). This is suitable for local development. It survives process restarts on the same machine but does not protect data if a hosted platform discards the app filesystem.
+- **Remote mode:** Set `CHROMA_HOST` and `CHROMA_PORT` to connect to a standalone Chroma server through `HttpClient`. The Chroma server must write to a durable mounted volume and have a backup plan. Keep it on a private network or protect it with HTTPS and authentication; do not expose an unauthenticated database to the public internet.
+
+### Render deployment (included Blueprint)
+
+The repository includes `render.yaml`, `chroma/Dockerfile`, and `chroma/start.sh` for a two-service Render setup:
+
+- `nexus-app`: public Streamlit web service.
+- `nexus-chroma`: private Chroma server with a 1 GB persistent disk mounted at `/chroma/chroma`.
+- The Streamlit app connects to Chroma using the private service hostname and port.
+- The Chroma startup script imports the five verified starter reports from `data/approved_reports_seed.json` only when the collection is empty. It never overwrites a non-empty archive.
+
+**Deploy it:**
+
+1. Push or merge this repository branch to the GitHub branch you intend to deploy.
+2. In Render, create a new Blueprint and select this repository. Review the services and disk in `render.yaml`.
+3. Set the `GOOGLE_API_KEY` secret for `nexus-app` in the Render Dashboard. Do not commit a real API key.
+4. Deploy both services in the same region and wait for the private Chroma service to become healthy before testing the app.
+5. Open the public `nexus-app` URL. In the sidebar, use **Refresh system status** and verify that the app reports a remote memory database connection and the expected approved report count.
+6. Run a mission, approve its report, then export an approved-memory backup from **Memory library**.
+7. Verify persistence by restarting/redeploying the Chroma service and confirming that the report count and a known report remain available.
+
+The included Blueprint uses Render's Starter service plan and a persistent disk. Check Render's current pricing and disk limits before deploying. Persistent disks preserve files only under their mount path, are attached to a single service instance, and have deployment/availability trade-offs. The Chroma service is private so it is not directly exposed to public traffic. For a higher-assurance deployment, also schedule backups and test restoration regularly.
+
+### Chroma configuration variables
+
+| Variable | Purpose |
+|---|---|
+| `CHROMA_HOST` | Remote Chroma hostname. If omitted, use local disk mode. |
+| `CHROMA_PORT` | Remote Chroma HTTP port (default 8000 in the included Blueprint). |
+| `CHROMA_SSL` | Use TLS for remote Chroma. |
+| `CHROMA_AUTH_TOKEN` | Optional Chroma token-auth credential. Keep it secret. |
+| `CHROMA_REQUIRE_AUTH` | Fail startup when a token is required but missing. |
+| `CHROMA_TENANT`, `CHROMA_DATABASE` | Optional Chroma tenant/database selection. |
+| `NEXUS_CHROMA_PATH` | Local persistent directory when remote Chroma is not configured. |
+| `NEXUS_MEMORY_MAX_DISTANCE` | Automatic memory retrieval cutoff. |
+
+### Existing archive migration and backups
+
+The verified five-report archive visible during implementation is included in `data/approved_reports_seed.json` for a fresh empty Chroma volume. The original mutable `data/chroma_db` binary files have been removed from the working tree so the application database is no longer tracked as source code.
+
+For any additional reports in an existing deployment:
+1. Use **Memory library → Download approved-memory backup** after deploying the updated app against the old archive (or export the reports from your existing Chroma environment).
+2. Point the new deployment at its persistent Chroma service.
+3. Use **Restore from a NEXUS JSON backup → Import approved reports**.
+4. Search for a few known report IDs and verify the contents before retiring the old storage.
+
+Imports accept only records whose metadata type is `approved_final_report`. Keep backups in a private, access-controlled location.
 
 ## Run locally
 
-1. Clone the repository:
+1. Clone the repository and enter the folder:
 
-   ~~~bash
+   ```bash
    git clone https://github.com/subornoroychowdhury7-afk/nexus.git
    cd nexus
-   ~~~
+   ```
 
-2. Create and activate a virtual environment, then install dependencies:
+2. Create a virtual environment and install the dependencies:
 
-   ~~~bash
+   ```bash
    python -m venv .venv
    # macOS/Linux
    source .venv/bin/activate
    # Windows PowerShell
    # .venv\\Scripts\\Activate.ps1
    pip install -r requirements.txt
-   ~~~
+   ```
 
-3. Set a Gemini API key using an environment variable or deployment platform secret manager. Do not commit the key.
+3. Set your Gemini key through an environment variable or `.streamlit/secrets.toml`. Do not commit the secret:
 
-   ~~~bash
+   ```bash
    export GOOGLE_API_KEY="your-key"
-   ~~~
+   ```
 
-4. Start Streamlit:
+4. Start the app:
 
-   ~~~bash
+   ```bash
    streamlit run app.py
-   ~~~
+   ```
 
-5. In the sidebar, select a currently available Gemini model ID.
+Local mode uses `data/chroma_db`. This is a local development convenience; a deployment that needs persistence across infrastructure replacement should connect to a persistent Chroma service.
 
-## Human review behavior
+## Current limitations — read before presenting as production
 
-The initial graph invocation runs until it reaches `interrupt_before reviewer`. The dashboard displays specialist outputs and offers Continue to Reviewer or Send Guidance & Continue. Only an approved report is marked SUCCESS and archived.
+- **Research sources:** The Researcher currently performs LLM-based synthesis. A live web-search connector is not wired into the Researcher; its output should not be described as verified live research.
+- **Data analysis:** The Analyst currently performs model-assisted reasoning. The dashboard does not yet upload and execute CSVs through deterministic Pandas or Scikit-learn pipelines.
+- **Task history:** The task registry is in-process. Task history disappears when the Streamlit process restarts.
+- **Workflow checkpoints:** LangGraph uses an in-memory checkpointer. A paused human-review checkpoint is lost on process restart. A durable database-backed checkpointer is a separate future improvement.
+- **Background execution:** Missions currently run synchronously in the Streamlit process. The Celery scaffold is not yet a validated production worker setup.
+- **Memory durability:** Remote Chroma storage persists only if its server's volume and backups are configured correctly. The Render Blueprint is a concrete deployment path, not proof that a service has been deployed or tested on your account.
+- **Calibration:** The labeled benchmark is small and archive-specific. Its recommendation is a starting point that needs additional reviewed examples and hold-out validation.
+- **Model quality:** Reviewer approval is not external fact checking, and no claim about measured model accuracy should be made unless a dataset was actually processed.
 
-## ChromaDB tokenizer compatibility
+## Tests and CI
 
-The requirements file constrains `tokenizers` to `>=0.13.2,<1` to avoid the `enable_truncation` compatibility error in ChromaDB's bundled ONNX embedding function. CI includes a ChromaDB upsert-and-query integration test.
+Run the suite locally:
 
-## Checkpoint persistence
+```bash
+python -m compileall -q app.py nexus tests
+python -m unittest discover -s tests -v
+```
 
-The current InMemorySaver is intended for local demonstration. It is not durable storage. A process restart clears paused tasks and checkpoints. For production, use a database-backed LangGraph checkpointer and shared persistent task store.
-
-## Evaluation
-
-The dashboard reports task counts, reviewer-approved task counts, failures and measured runtime from task records held by the current app process. These are operational measurements, not agent-quality scores. A separate benchmark suite with labeled tasks and reproducible metrics is still required.
+GitHub Actions runs module compilation and unit/Chroma integration tests on pushes to `main` and on pull requests targeting `main`.
 
 ## Repository structure
 
-~~~text
+```text
+app.py
+render.yaml
+chroma/
+  Dockerfile
+  start.sh
+data/
+  approved_reports_seed.json
 nexus/
-  agents/       # supervisor, researcher, analyst, reviewer
-  graph/        # shared state and LangGraph builder
-  memory/       # ChromaDB approved-report archive and retrieval
-  tools/        # tools to be integrated into agent nodes
-  workers/      # in-process task registry and Celery scaffold
-app.py          # Streamlit control deck
-requirements.txt
-~~~
+  agents/
+  graph/
+  memory/
+    vector_store.py
+    calibration.py
+    relevance_benchmark.json
+  tools/
+  workers/
+scripts/
+  seed_chroma_server.py
+tests/
+```
