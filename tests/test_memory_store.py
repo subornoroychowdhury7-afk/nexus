@@ -201,6 +201,13 @@ class TaskOwnershipTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "owner ID is required"):
             self.manager.create_task("mission")
 
+    def test_unscoped_reads_and_writes_are_denied(self):
+        task_id = self.manager.create_task("private mission prompt", owner_id="session-a")
+        self.assertIsNone(self.manager.get_task(task_id))
+        self.assertEqual(self.manager.list_tasks(), [])
+        self.manager.update_task_status(task_id, "FAILED")
+        self.assertEqual(self.manager.get_task(task_id, owner_id="session-a")["status"], "PENDING")
+
     def test_only_task_owner_can_update_status(self):
         task_id = self.manager.create_task("private mission prompt", owner_id="session-a")
         self.manager.update_task_status(task_id, "FAILED", owner_id="session-b")
