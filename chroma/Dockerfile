@@ -1,5 +1,5 @@
 FROM chromadb/chroma:1.5.9
 
-# Keep the official image's entrypoint and config. The 1.5.9 image works from
-# /chroma and defaults to ./chroma; Render mounts the durable disk at /chroma/chroma.
+# The published 1.5.9 CLI image runs "chroma run /config.yaml".
+# Its bundled docker_single_node.yaml sets persist_path to /data.
 EXPOSE 8000
