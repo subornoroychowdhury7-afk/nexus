@@ -89,7 +89,7 @@ Supervisor
    streamlit run app.py
    ~~~
 
-5. In the sidebar, enter a currently available Gemini model ID. The default is gemini-2.5-flash; override it if that model is unavailable to your API project.
+5. In the sidebar, enter a currently available Gemini model ID. The default is gemini-3.5-flash-lite; override it if that model is unavailable to your API project.
 
 ## Human review behavior
 
