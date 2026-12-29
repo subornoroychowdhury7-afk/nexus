@@ -1,13 +1,15 @@
+import importlib
 import math
 import os
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 import chromadb
 import httpx
 from chromadb.api.client import Client as ChromaClient
-from chromadb.api.fastapi import FastAPI as ChromaFastAPI
 from chromadb.config import DEFAULT_DATABASE, DEFAULT_TENANT, Settings
 
 
@@ -32,22 +34,46 @@ def get_chroma_request_timeout_seconds(raw_value: Optional[str] = None) -> float
     return timeout
 
 
-class BoundedFastAPI(ChromaFastAPI):
-    """Chroma 1.5.x HTTP API with finite timeouts, including startup requests."""
+_CHROMA_FASTAPI_MODULE = importlib.import_module("chromadb.api.fastapi")
+_CHROMA_CLIENT_INIT_LOCK = threading.RLock()
 
-    def __init__(self, system: Any):
-        super().__init__(system)
-        previous_session = self._session
-        verify = self._settings.chroma_server_ssl_verify
-        session_kwargs: Dict[str, Any] = {
-            "timeout": httpx.Timeout(get_chroma_request_timeout_seconds()),
-            "limits": self.http_limits,
-        }
-        if verify is not None:
-            session_kwargs["verify"] = verify
-        self._session = httpx.Client(**session_kwargs)
-        self._session.headers.update(previous_session.headers)
-        previous_session.close()
+
+def _create_remote_client(
+    settings: Settings,
+    tenant: str,
+    database: str,
+    *,
+    timeout_seconds: Optional[float] = None,
+    transport: Optional[httpx.BaseTransport] = None,
+) -> ChromaClient:
+    """Create a real Chroma client with a bounded HTTP transport.
+
+    Chroma 1.5.9 hard-codes timeout=None inside FastAPI.__init__ and its
+    SharedSystemClient only accepts the built-in FastAPI implementation path.
+    Temporarily adapt the FastAPI module's HTTPX client factory while Chroma
+    constructs its real client. The created sessions retain the timeout after
+    the factory is restored. The lock prevents concurrent NEXUS initializations
+    from seeing a partially replaced factory.
+    """
+    request_timeout = (
+        timeout_seconds
+        if timeout_seconds is not None
+        else get_chroma_request_timeout_seconds()
+    )
+    original_httpx_module = _CHROMA_FASTAPI_MODULE.httpx
+
+    def bounded_httpx_client(*args: Any, **kwargs: Any) -> httpx.Client:
+        kwargs["timeout"] = httpx.Timeout(request_timeout)
+        if transport is not None:
+            kwargs["transport"] = transport
+        return httpx.Client(*args, **kwargs)
+
+    with _CHROMA_CLIENT_INIT_LOCK:
+        _CHROMA_FASTAPI_MODULE.httpx = SimpleNamespace(Client=bounded_httpx_client)
+        try:
+            return ChromaClient(tenant=tenant, database=database, settings=settings)
+        finally:
+            _CHROMA_FASTAPI_MODULE.httpx = original_httpx_module
 
 
 def get_approved_memory_max_distance(raw_value: Optional[str] = None) -> float:
@@ -118,7 +144,7 @@ def _build_client(persist_dir: str):
         )
 
     settings = Settings(
-        chroma_api_impl="nexus.memory.vector_store.BoundedFastAPI",
+        chroma_api_impl="chromadb.api.fastapi.FastAPI",
         chroma_server_host=host_argument,
         chroma_server_http_port=port,
         chroma_server_ssl_enabled=ssl_enabled,
@@ -129,7 +155,7 @@ def _build_client(persist_dir: str):
 
     tenant = os.getenv("CHROMA_TENANT", "").strip() or DEFAULT_TENANT
     database = os.getenv("CHROMA_DATABASE", "").strip() or DEFAULT_DATABASE
-    client = ChromaClient(tenant=tenant, database=database, settings=settings)
+    client = _create_remote_client(settings, tenant, database)
     return client, {
         "mode": "remote-server",
         "target": f"{parsed.hostname}:{port}",
