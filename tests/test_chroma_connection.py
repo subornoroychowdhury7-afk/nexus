@@ -1,11 +1,13 @@
 import os
 import tempfile
+import threading
 import unittest
 from unittest.mock import MagicMock, patch
 
 import httpx
 from chromadb.config import DEFAULT_DATABASE, DEFAULT_TENANT, Settings
 
+from nexus.memory import vector_store as vector_store_module
 from nexus.memory.vector_store import (
     NexusMemoryStore,
     _create_remote_client,
@@ -158,6 +160,72 @@ class ChromaConnectionTests(unittest.TestCase):
             self.assertTrue(any(path.endswith("/heartbeat") for path in seen_paths))
         finally:
             client.close()
+
+
+    def test_concurrent_client_initialization_restores_original_httpx_factory(self):
+        original_factory = object()
+        first_constructor_started = threading.Event()
+        release_first_constructor = threading.Event()
+        second_lock_attempted = threading.Event()
+        errors = []
+
+        class ModuleProxy:
+            def __init__(self):
+                self.httpx = original_factory
+
+        class ObservableRLock:
+            def __init__(self):
+                self._lock = threading.RLock()
+
+            def __enter__(self):
+                if threading.current_thread().name == "second-client":
+                    second_lock_attempted.set()
+                self._lock.acquire()
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                self._lock.release()
+
+        def fake_chroma_constructor(*args, **kwargs):
+            if threading.current_thread().name == "first-client":
+                first_constructor_started.set()
+                if not release_first_constructor.wait(timeout=5):
+                    raise TimeoutError("Timed out waiting to release first Chroma constructor")
+            return object()
+
+        module_proxy = ModuleProxy()
+        lock = ObservableRLock()
+        settings = Settings(chroma_api_impl="chromadb.api.fastapi.FastAPI")
+
+        def create_client():
+            try:
+                _create_remote_client(settings, DEFAULT_TENANT, DEFAULT_DATABASE, timeout_seconds=5)
+            except Exception as exc:  # surfaced in the main test thread
+                errors.append(exc)
+
+        with (
+            patch.object(vector_store_module, "_CHROMA_FASTAPI_MODULE", module_proxy),
+            patch.object(vector_store_module, "_CHROMA_CLIENT_INIT_LOCK", lock),
+            patch.object(vector_store_module, "ChromaClient", side_effect=fake_chroma_constructor),
+        ):
+            first = threading.Thread(target=create_client, name="first-client")
+            second = threading.Thread(target=create_client, name="second-client")
+            first.start()
+            self.assertTrue(first_constructor_started.wait(timeout=5))
+            second.start()
+            self.assertTrue(second_lock_attempted.wait(timeout=5))
+            release_first_constructor.set()
+            first.join(timeout=5)
+            second.join(timeout=5)
+
+        self.assertFalse(first.is_alive(), "First constructor thread did not finish")
+        self.assertFalse(second.is_alive(), "Second constructor thread did not finish")
+        self.assertEqual(errors, [])
+        self.assertIs(
+            module_proxy.httpx,
+            original_factory,
+            "A concurrent initialization left a stale temporary HTTPX factory installed",
+        )
 
 
 if __name__ == "__main__":
