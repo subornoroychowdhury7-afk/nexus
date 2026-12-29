@@ -80,15 +80,10 @@ def retrieve_memory_context(prompt: str) -> tuple[list[dict[str, Any]], str]:
         metadata = item.get("metadata") or {}
         task_id = metadata.get("task_id") or item.get("id", "unknown")
         context_parts.append(
-            f"[Memory {index} | task_id={task_id} | distance={item.get('distance')}]
-"
+            f"[Memory {index} | task_id={task_id} | distance={item.get('distance')}]\n"
             f"{str(item.get('document') or '')[:4000]}"
         )
-    return memories, "
-
----
-
-".join(context_parts)
+    return memories, "\n\n---\n\n".join(context_parts)
 
 
 def save_report_memory(task_id: str, report: str, model_name: str) -> None:
