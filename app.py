@@ -251,7 +251,7 @@ def update_after_graph_run(
                 "The report was approved but was not published to shared memory. "
                 "An administrator must authenticate before archive writes are enabled."
             )
-            manager.update_task_status(task_id, status, result=result)
+            manager.update_task_status(task_id, status, result=result, owner_id=owner_id)
         else:
             try:
                 save_report_memory(task_id, state.get("final_report", ""), model_name)
