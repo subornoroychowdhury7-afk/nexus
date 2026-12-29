@@ -39,8 +39,9 @@ Supervisor -> Researcher -> Analyst -> Human approval -> Reviewer
 ## Memory retrieval behavior
 
 - Only records with metadata `type=approved_final_report` are eligible for automatic context injection. Older or unrelated records without this metadata are excluded.
-- Retrieval currently uses ChromaDB's default L2 distance and a default cutoff of 1.5. Lower distances indicate closer embedding matches; this is a practical filter, not a calibrated relevance probability.
-- The cutoff can be tuned in `app.py` in `retrieve_memory_context` after inspecting real relevant and irrelevant query distances in Memory Explorer.
+- Retrieval currently uses ChromaDB's default L2 distance and a conservative default cutoff of 1.0. Lower distances indicate closer matches; this is an initial heuristic based on observed in-project examples, not a calibrated relevance probability.
+- Set `NEXUS_MEMORY_MAX_DISTANCE` in the deployment environment to override the cutoff. Invalid, negative, or non-finite values fall back to 1.0.
+- Memory Explorer intentionally shows ranked approved reports without applying the automatic-injection cutoff, so it can be used to inspect borderline matches. Calibrate the cutoff with representative related and unrelated queries before treating it as a general relevance classifier.
 - Up to three matching report snippets are passed to the Researcher and Analyst. Each report is truncated to 4,000 characters to limit prompt growth.
 - If ChromaDB retrieval fails, the mission continues without memory; the failure is written to the execution log.
 - Retrieved memories are contextual references, not verified facts. Agents are instructed not to treat old reports as unquestionable evidence.
