@@ -98,7 +98,7 @@ The current minimum is 20 query/report pairs, at least five relevant pairs, five
 NEXUS supports two modes:
 
 - **Local mode:** `NexusMemoryStore` uses Chroma's `PersistentClient` at `NEXUS_CHROMA_PATH` (or `data/chroma_db`). This is suitable for local development. It survives process restarts on the same machine but does not protect data if a hosted platform discards the app filesystem.
-- **Remote mode:** Set `CHROMA_HOST` and `CHROMA_PORT` to connect to a standalone Chroma server through `HttpClient`. The Chroma server must write to a durable mounted volume and have a backup plan. Keep it on a private network or protect it with HTTPS and authentication; do not expose an unauthenticated database to the public internet.
+- **Remote mode:** Set `CHROMA_HOST` and `CHROMA_PORT` to connect to a standalone Chroma server. Remote HTTP requests use a bounded timeout (default 15 seconds; configurable from 1 to 120). Full HTTP(S) URLs, including supported reverse-proxy path prefixes, are preserved. The Chroma server must write to a durable mounted volume and have a backup plan. Keep it on a private network; when using a Chroma bearer token, TLS is mandatory. Do not expose an unauthenticated database to the public internet.
 
 ### Render deployment (included Blueprint)
 
@@ -114,10 +114,11 @@ The repository includes `render.yaml`, `chroma/Dockerfile`, and `chroma/start.sh
 1. Push or merge this repository branch to the GitHub branch you intend to deploy.
 2. In Render, create a new Blueprint and select this repository. Review the services and disk in `render.yaml`.
 3. Set the `GOOGLE_API_KEY` secret for `nexus-app` in the Render Dashboard. Do not commit a real API key.
-4. Deploy both services in the same region and wait for the private Chroma service to become healthy before testing the app.
-5. Open the public `nexus-app` URL. In the sidebar, use **Refresh system status** and verify that the app reports a remote memory database connection and the expected approved report count.
-6. Run a mission, approve its report, then export an approved-memory backup from **Memory library**.
-7. Verify persistence by restarting/redeploying the Chroma service and confirming that the report count and a known report remain available.
+4. Set a random `NEXUS_ADMIN_TOKEN` secret of at least 24 characters on `nexus-app`. The public app requires this token before allowing approved-memory backups or restores; authorization is checked on the server.
+5. Deploy both services in the same region and wait for the private Chroma service to become healthy before testing the app.
+6. Open the public `nexus-app` URL. In the sidebar, use **Refresh system status** and verify that the app reports a remote memory database connection and the expected approved report count.
+7. Run a mission, approve its report, then export an approved-memory backup from **Memory library** (administrator access required).
+8. Verify persistence by restarting/redeploying the Chroma service and confirming that the report count and a known report remain available.
 
 The included Blueprint uses Render's Starter plan for the Streamlit web app and Standard plan for the private Chroma service (1 CPU / 2 GB RAM), plus a 1 GB persistent disk. Chroma's deployment guidance recommends at least about 2 GB of RAM, so the smaller Starter plan is not used for the database. Check Render's current pricing and disk limits before deploying. Persistent disks preserve files only under their mount path, are attached to a single service instance, and have deployment/availability trade-offs. The Chroma service is private so it is not directly exposed to public traffic. The pinned v1.x image keeps its default server command and stores data under `/data`, where Render mounts the persistent disk. The Python Streamlit app seeds starter records over the private HTTP connection. The legacy `IS_PERSISTENT`, `PERSIST_DIRECTORY`, and `ANONYMIZED_TELEMETRY` environment variables are intentionally not set for Chroma v1.x. For a higher-assurance deployment, also schedule backups and test restoration regularly.
 
@@ -131,8 +132,10 @@ The included Blueprint uses Render's Starter plan for the Streamlit web app and 
 | `CHROMA_AUTH_TOKEN` | Optional Chroma token-auth credential. Keep it secret. |
 | `CHROMA_REQUIRE_AUTH` | Fail startup when a token is required but missing. |
 | `CHROMA_TENANT`, `CHROMA_DATABASE` | Optional Chroma tenant/database selection. |
+| `CHROMA_REQUEST_TIMEOUT_SECONDS` | Bounded deadline for remote Chroma requests (1–120 seconds; default 15). |
 | `NEXUS_CHROMA_PATH` | Local persistent directory when remote Chroma is not configured. |
 | `NEXUS_MEMORY_MAX_DISTANCE` | Automatic memory retrieval cutoff. |
+| `NEXUS_ADMIN_TOKEN` | Server-side secret required for archive backup/restore controls (minimum 24 characters). |
 
 ### Existing archive migration and backups
 
@@ -184,7 +187,7 @@ Local mode uses `data/chroma_db`. This is a local development convenience; a dep
 
 - **Research sources:** The Researcher currently performs LLM-based synthesis. A live web-search connector is not wired into the Researcher; its output should not be described as verified live research.
 - **Data analysis:** The Analyst currently performs model-assisted reasoning. The dashboard does not yet upload and execute CSVs through deterministic Pandas or Scikit-learn pipelines.
-- **Task history:** The task registry is in-process. Task history disappears when the Streamlit process restarts.
+- **Task history:** The task registry is in-process. Each browser session can only list, open, or resume its own missions; task history disappears when the Streamlit process restarts.
 - **Workflow checkpoints:** LangGraph uses an in-memory checkpointer. A paused human-review checkpoint is lost on process restart. A durable database-backed checkpointer is a separate future improvement.
 - **Background execution:** Missions currently run synchronously in the Streamlit process. The Celery scaffold is not yet a validated production worker setup.
 - **Memory durability:** Remote Chroma storage persists only if its server's volume and backups are configured correctly. The Render Blueprint is a concrete deployment path, not proof that a service has been deployed or tested on your account.
