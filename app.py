@@ -1,5 +1,6 @@
 import json
 import os
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,6 +10,7 @@ import streamlit as st
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data" / "chroma_db"
+_MEMORY_SEED_LOCK = threading.Lock()
 
 st.set_page_config(
     page_title="NEXUS | AI Workbench",
@@ -99,7 +101,19 @@ def get_task_manager() -> NexusTaskManager:
 
 @st.cache_resource(show_spinner=False)
 def get_memory_store() -> NexusMemoryStore:
-    return NexusMemoryStore(persist_dir=str(DATA_DIR))
+    """Connect to Chroma and add only starter report IDs that are still missing."""
+    store = NexusMemoryStore(persist_dir=str(DATA_DIR))
+    store.seeded_count = 0
+    seed_path = ROOT / "data" / "approved_reports_seed.json"
+    if seed_path.exists():
+        try:
+            payload = json.loads(seed_path.read_text(encoding="utf-8"))
+            records = payload.get("records", []) if isinstance(payload, dict) else []
+            with _MEMORY_SEED_LOCK:
+                store.seeded_count = store.seed_missing_approved_memories(records)
+        except Exception as exc:
+            store.seed_warning = str(exc)
+    return store
 
 
 @st.cache_resource(show_spinner=False)
@@ -324,6 +338,12 @@ with st.sidebar:
             st.caption("Local files may be reset by hosted-app rebuilds or restarts.")
         approved_count = len(memory_store.list_approved_memories())
         st.metric("Approved reports in memory", approved_count)
+        if getattr(memory_store, "seeded_count", 0):
+            st.caption(
+                f"Added {memory_store.seeded_count} verified starter report(s) that were missing from this archive."
+            )
+        if getattr(memory_store, "seed_warning", None):
+            st.warning(f"Starter archive import needs attention: {memory_store.seed_warning}")
     except Exception as exc:
         st.error("Memory database unavailable")
         st.caption(f"Details: {exc}")
