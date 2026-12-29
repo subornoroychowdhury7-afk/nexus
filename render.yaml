@@ -1,0 +1,48 @@
+services:
+  # Public Streamlit interface; the Chroma service remains private.
+  - type: web
+    name: nexus-app
+    runtime: python
+    plan: starter
+    region: singapore
+    buildCommand: pip install -r requirements.txt
+    startCommand: streamlit run app.py --server.address 0.0.0.0 --server.port $PORT
+    healthCheckPath: /_stcore/health
+    envVars:
+      - key: GOOGLE_API_KEY
+        sync: false
+      - key: NEXUS_GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: NEXUS_MEMORY_MAX_DISTANCE
+        value: "1.0"
+      - key: CHROMA_HOST
+        fromService:
+          type: pserv
+          name: nexus-chroma
+          property: host
+      - key: CHROMA_PORT
+        value: "8000"
+      - key: CHROMA_SSL
+        value: "false"
+
+  # Private Chroma service with an attached disk; it has no public URL.
+  - type: pserv
+    name: nexus-chroma
+    runtime: docker
+    plan: starter
+    region: singapore
+    dockerfilePath: ./chroma/Dockerfile
+    dockerContext: .
+    disk:
+      name: nexus-chroma-data
+      mountPath: /chroma/chroma
+      sizeGB: 1
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: IS_PERSISTENT
+        value: "TRUE"
+      - key: PERSIST_DIRECTORY
+        value: /chroma/chroma
+      - key: ANONYMIZED_TELEMETRY
+        value: "FALSE"
