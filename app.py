@@ -506,6 +506,12 @@ with tab_start:
 
         if active_task["status"] == "WAITING_FOR_APPROVAL":
             st.markdown("### Review the draft")
+            if not is_admin_authorized(st.session_state.get("nexus_admin_token_input", "")):
+                st.caption(
+                    "You can approve the report without administrator access. To publish it "
+                    "to shared NEXUS memory, an administrator must authenticate in the Memory library "
+                    "before continuing to the Reviewer."
+                )
             st.write(
                 "The Researcher and Analyst have finished. Read their outputs, then let the Reviewer "
                 "check the report. You can also add guidance before that check."
