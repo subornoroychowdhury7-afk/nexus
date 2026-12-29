@@ -8,4 +8,8 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .mypy_cache/
+.coverage
+htmlcov/
 data/chroma_db/
+data/*.backup.json
+nexus-approved-memory-backup*.json
