@@ -1,5 +1,5 @@
 import os
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import chromadb
 
@@ -30,30 +30,51 @@ class NexusMemoryStore:
         )
 
     def query_memories(
-        self, query_text: str, n_results: int = 3
+        self,
+        query_text: str,
+        n_results: int = 3,
+        max_distance: Optional[float] = 1.5,
+        approved_only: bool = True,
     ) -> List[Dict[str, Any]]:
-        """Return the closest saved reports for a semantic query."""
-        if not query_text.strip():
+        """Return semantically close archived reports, with Chroma distances.
+
+        Chroma's default L2 distance is lower for closer matches. The distance
+        cutoff is configurable because useful thresholds depend on the embedding
+        model and collection configuration.
+        """
+        if not query_text or not query_text.strip():
             return []
         collection_count = self.collection.count()
         if collection_count == 0:
             return []
 
-        results = self.collection.query(
-            query_texts=[query_text],
-            n_results=min(max(1, int(n_results)), collection_count),
-        )
-        formatted_results = []
+        query_args: Dict[str, Any] = {
+            "query_texts": [query_text.strip()],
+            "n_results": min(max(1, int(n_results)), collection_count),
+            "include": ["documents", "metadatas", "distances"],
+        }
+        if approved_only:
+            query_args["where"] = {"type": "approved_final_report"}
+
+        results = self.collection.query(**query_args)
+        formatted_results: List[Dict[str, Any]] = []
         documents = (results.get("documents") or [[]])[0]
         metadatas = (results.get("metadatas") or [[]])[0]
         ids = (results.get("ids") or [[]])[0]
+        distances = (results.get("distances") or [[]])[0]
 
         for index, document in enumerate(documents):
+            distance = distances[index] if index < len(distances) else None
+            if max_distance is not None and distance is not None:
+                if float(distance) > float(max_distance):
+                    continue
+            metadata = metadatas[index] if index < len(metadatas) else {}
             formatted_results.append(
                 {
                     "document": document,
-                    "metadata": metadatas[index] if index < len(metadatas) else {},
+                    "metadata": metadata or {},
                     "id": ids[index] if index < len(ids) else "unknown",
+                    "distance": float(distance) if distance is not None else None,
                 }
             )
         return formatted_results
