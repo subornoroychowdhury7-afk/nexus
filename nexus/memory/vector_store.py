@@ -1,7 +1,26 @@
+import math
 import os
 from typing import Any, Dict, List, Optional
 
 import chromadb
+
+
+DEFAULT_APPROVED_MEMORY_MAX_DISTANCE = 1.0
+
+
+def get_approved_memory_max_distance(raw_value: Optional[str] = None) -> float:
+    """Return a validated relevance cutoff, optionally overridden by the environment."""
+    if raw_value is None:
+        raw_value = os.getenv("NEXUS_MEMORY_MAX_DISTANCE")
+    if raw_value is None or not raw_value.strip():
+        return DEFAULT_APPROVED_MEMORY_MAX_DISTANCE
+    try:
+        distance = float(raw_value)
+    except (TypeError, ValueError):
+        return DEFAULT_APPROVED_MEMORY_MAX_DISTANCE
+    if not math.isfinite(distance) or distance < 0:
+        return DEFAULT_APPROVED_MEMORY_MAX_DISTANCE
+    return distance
 
 
 class NexusMemoryStore:
