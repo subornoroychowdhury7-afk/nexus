@@ -62,14 +62,14 @@ The app is organized around four simple areas:
 
 1. **Start a mission** — enter a request in everyday language and follow its progress.
 2. **How NEXUS works** — see the end-to-end process and the current capabilities and limitations.
-3. **Memory library** — search approved reports, export or restore a JSON backup, and run the labeled relevance calibration.
+3. **Memory library** — search shared approved reports, run relevance calibration, and (for an authenticated administrator) export or restore a JSON backup.
 4. **Activity** — view mission statuses and process-level runtime measurements.
 
-The active mission shows which approved reports were retrieved and supplied to the Researcher and Analyst. The execution log and raw agent outputs remain available under technical details.
+The active mission shows which approved reports were retrieved and supplied to the Researcher and Analyst. Mission details are private to the browser session that created them. The execution log and raw agent outputs remain available under technical details.
 
 ## Semantic memory
 
-Only reports with metadata `type=approved_final_report` are eligible for automatic memory injection.
+Only reports with metadata `type=approved_final_report` are eligible for automatic memory injection. The report library is shared across users, but each user's mission prompts, drafts, and activity are session-scoped. An authenticated administrator is required to publish new reports to the shared archive or to export and restore archive backups. Do not submit personal, private, or confidential material to a shared project archive.
 
 - NEXUS uses Chroma's embedding search and L2 distance. A lower distance means a closer vector match; it is **not** a probability or a universal measure of factual relevance.
 - The initial fallback cutoff is `1.0`. Set `NEXUS_MEMORY_MAX_DISTANCE` to override it. Invalid, negative or non-finite values fall back to 1.0.
@@ -187,7 +187,7 @@ Local mode uses `data/chroma_db`. This is a local development convenience; a dep
 
 - **Research sources:** The Researcher currently performs LLM-based synthesis. A live web-search connector is not wired into the Researcher; its output should not be described as verified live research.
 - **Data analysis:** The Analyst currently performs model-assisted reasoning. The dashboard does not yet upload and execute CSVs through deterministic Pandas or Scikit-learn pipelines.
-- **Task history:** The task registry is in-process. Each browser session can only list, open, or resume its own missions; task history disappears when the Streamlit process restarts.
+- **Task history:** The task registry is in-process. Each browser session can only list, open, resume, or update the status of its own missions; task history disappears when the Streamlit process restarts.
 - **Workflow checkpoints:** LangGraph uses an in-memory checkpointer. A paused human-review checkpoint is lost on process restart. A durable database-backed checkpointer is a separate future improvement.
 - **Background execution:** Missions currently run synchronously in the Streamlit process. The Celery scaffold is not yet a validated production worker setup.
 - **Memory durability:** Remote Chroma storage persists only if its server's volume and backups are configured correctly. The Render Blueprint is a concrete deployment path, not proof that a service has been deployed or tested on your account.
