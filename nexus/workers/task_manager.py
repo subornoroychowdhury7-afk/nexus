@@ -51,10 +51,13 @@ class NexusTaskManager:
         status: str,
         result: Optional[Any] = None,
         error: Optional[str] = None,
+        owner_id: Optional[str] = None,
     ) -> None:
         with self._tasks_lock:
             task = self._tasks.get(task_id)
             if task is None:
+                return
+            if owner_id is not None and task.get("owner_id") != str(owner_id):
                 return
             task["status"] = status
             task["updated_at"] = datetime.now(timezone.utc).isoformat()
