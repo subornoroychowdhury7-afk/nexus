@@ -1,5 +1,7 @@
+import hmac
 import json
 import os
+import secrets
 import threading
 import time
 from datetime import datetime, timezone
@@ -30,11 +32,13 @@ def load_deployment_secrets() -> None:
         "CHROMA_SSL",
         "CHROMA_AUTH_TOKEN",
         "CHROMA_REQUIRE_AUTH",
+        "CHROMA_REQUEST_TIMEOUT_SECONDS",
         "CHROMA_TENANT",
         "CHROMA_DATABASE",
         "NEXUS_CHROMA_PATH",
         "NEXUS_MEMORY_MAX_DISTANCE",
         "NEXUS_GEMINI_MODEL",
+        "NEXUS_ADMIN_TOKEN",
     )
     for name in secret_names:
         if os.getenv(name):
@@ -51,6 +55,28 @@ def load_deployment_secrets() -> None:
 
 
 load_deployment_secrets()
+
+
+def get_session_owner_id() -> str:
+    """Create a private, unpredictable owner key for this Streamlit browser session."""
+    owner_id = st.session_state.get("nexus_session_owner_id")
+    if not isinstance(owner_id, str) or len(owner_id) < 32:
+        owner_id = secrets.token_urlsafe(32)
+        st.session_state["nexus_session_owner_id"] = owner_id
+    return owner_id
+
+
+def is_admin_authorized(candidate: str) -> bool:
+    """Validate the admin secret on the server before exposing archive write actions."""
+    expected = os.getenv("NEXUS_ADMIN_TOKEN", "")
+    if len(expected) < 24 or not candidate:
+        return False
+    return hmac.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8"))
+
+
+def clear_calibration_result() -> None:
+    st.session_state.pop("nexus_calibration_result", None)
+
 
 from nexus.graph.builder import compile_nexus_graph
 from nexus.memory.calibration import calibrate_archive
@@ -268,11 +294,13 @@ def run_task(task_id: str, prompt: str, model_name: str, recursion_limit: int):
     return update_after_graph_run(manager, task_id, graph, config, output, elapsed)
 
 
-def resume_task(task_id: str, feedback: str = ""):
+def resume_task(task_id: str, feedback: str = "", owner_id: str = ""):
     manager = get_task_manager()
-    task = manager.get_task(task_id)
+    if not owner_id:
+        raise PermissionError("A session owner key is required to resume a mission.")
+    task = manager.get_task(task_id, owner_id=owner_id)
     if not task:
-        raise KeyError(f"Mission {task_id} was not found in this app session.")
+        raise PermissionError("This mission does not belong to the current browser session.")
 
     metadata = task.get("metadata") or {}
     model_name = metadata.get("model_name", "gemini-3.5-flash-lite")
@@ -303,6 +331,7 @@ def status_summary(status: str) -> tuple[str, float]:
 
 
 manager = get_task_manager()
+session_owner_id = get_session_owner_id()
 api_configured = bool(os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY"))
 default_model = os.getenv("NEXUS_GEMINI_MODEL", "gemini-3.5-flash-lite")
 
@@ -402,6 +431,7 @@ with tab_start:
                     "model_name": selected_model or default_model,
                     "recursion_limit": selected_limit,
                 },
+                owner_id=session_owner_id,
             )
             st.session_state["active_task_id"] = task_id
             with st.spinner("NEXUS is checking its memory and coordinating the agents..."):
@@ -425,7 +455,11 @@ with tab_start:
                     st.error(f"NEXUS could not complete this mission: {exc}")
 
     active_task_id = st.session_state.get("active_task_id")
-    active_task = manager.get_task(active_task_id) if active_task_id else None
+    active_task = (
+        manager.get_task(active_task_id, owner_id=session_owner_id)
+        if active_task_id
+        else None
+    )
 
     if active_task:
         st.divider()
@@ -480,7 +514,9 @@ with tab_start:
                 with st.spinner("Reviewer is checking the report..."):
                     try:
                         _, status = resume_task(
-                            active_task_id, feedback if continue_with_feedback else ""
+                            active_task_id,
+                            feedback if continue_with_feedback else "",
+                            owner_id=session_owner_id,
                         )
                         if status == "SUCCESS":
                             st.success("Reviewer approved the report. Your mission is complete.")
@@ -632,36 +668,66 @@ with tab_memory:
             "Lower L2 distance means a closer embedding match; it is not a probability."
         )
 
-        st.markdown("### Back up or restore approved reports")
-        if records:
-            backup_payload = {
-                "format": "nexus-approved-memory-backup-v1",
-                "exported_at": datetime.now(timezone.utc).isoformat(),
-                "records": records,
-            }
-            st.download_button(
-                "Download approved-memory backup",
-                data=json.dumps(backup_payload, indent=2, ensure_ascii=False),
-                file_name="nexus-approved-memory-backup.json",
-                mime="application/json",
-                use_container_width=True,
-            )
-        uploaded_backup = st.file_uploader(
-            "Restore from a NEXUS JSON backup",
-            type=["json"],
-            help="Only records marked as reviewer-approved final reports are imported.",
+        st.markdown("### Administrator-only archive backup and restore")
+        st.caption(
+            "Archive backups contain report contents. Export and restore are restricted "
+            "to an administrator; searching approved project memory remains available."
         )
-        if uploaded_backup and st.button("Import approved reports", key="import_memory_backup"):
-            try:
-                payload = json.loads(uploaded_backup.getvalue().decode("utf-8"))
-                backup_records = payload.get("records", payload) if isinstance(payload, dict) else payload
-                if not isinstance(backup_records, list):
-                    raise ValueError("The backup must contain a list of report records.")
-                imported = store.import_approved_memories(backup_records)
-                st.success(f"Imported or updated {imported} approved report(s).")
-                st.rerun()
-            except Exception as exc:
-                st.error(f"Could not restore the backup: {exc}")
+        if len(os.getenv("NEXUS_ADMIN_TOKEN", "")) < 24:
+            admin_authorized = False
+            st.warning(
+                "Backup and restore are disabled. Set a strong NEXUS_ADMIN_TOKEN secret "
+                "(at least 24 characters) in the hosting environment."
+            )
+        else:
+            admin_candidate = st.text_input(
+                "Administrator token",
+                type="password",
+                key="nexus_admin_token_input",
+                help="Compared on the server. The token is never displayed.",
+            )
+            admin_authorized = is_admin_authorized(admin_candidate)
+            if admin_authorized:
+                st.success("Administrator access verified for this request.")
+            elif admin_candidate:
+                st.error("That administrator token is not valid.")
+
+        if admin_authorized:
+            if records:
+                backup_payload = {
+                    "format": "nexus-approved-memory-backup-v1",
+                    "exported_at": datetime.now(timezone.utc).isoformat(),
+                    "records": records,
+                }
+                st.download_button(
+                    "Download approved-memory backup",
+                    data=json.dumps(backup_payload, indent=2, ensure_ascii=False),
+                    file_name="nexus-approved-memory-backup.json",
+                    mime="application/json",
+                    use_container_width=True,
+                )
+            uploaded_backup = st.file_uploader(
+                "Restore from a NEXUS JSON backup",
+                type=["json"],
+                help="Only records marked as reviewer-approved final reports are imported.",
+            )
+            if uploaded_backup and st.button("Import approved reports", key="import_memory_backup"):
+                # Re-check authorization immediately before the archive write. Do not
+                # rely on a hidden widget or a session-state role flag.
+                if not is_admin_authorized(st.session_state.get("nexus_admin_token_input", "")):
+                    st.error("Administrator authorization is required before restoring reports.")
+                else:
+                    try:
+                        payload = json.loads(uploaded_backup.getvalue().decode("utf-8"))
+                        backup_records = payload.get("records", payload) if isinstance(payload, dict) else payload
+                        if not isinstance(backup_records, list):
+                            raise ValueError("The backup must contain a list of report records.")
+                        imported = store.import_approved_memories(backup_records)
+                        clear_calibration_result()
+                        st.success(f"Imported or updated {imported} approved report(s).")
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"Could not restore the backup: {exc}")
 
         st.markdown("### Calibrate automatic memory retrieval")
         st.write(
@@ -674,6 +740,8 @@ with tab_memory:
             max_value=1.00,
             value=0.90,
             step=0.05,
+            key="nexus_min_precision",
+            on_change=clear_calibration_result,
             help="A higher precision preference reduces irrelevant memory injection but can miss some useful reports.",
         )
         if st.button("Run relevance calibration", type="primary", key="run_calibration"):
@@ -704,7 +772,8 @@ with tab_memory:
                 if calibration_result["recommended"]:
                     recommendation = calibration_result["recommended"]
                     st.markdown("**Suggested cutoff for this archive**")
-                    st.metric("Recommended L2 threshold", f"{recommendation['threshold']:.3f}")
+                    threshold_value = float(recommendation["threshold"])
+                    st.metric("Recommended L2 threshold", f"{threshold_value:.3f}")
                     perf = st.columns(3)
                     perf[0].metric("Precision", f"{recommendation['precision']:.1%}")
                     perf[1].metric("Recall", f"{recommendation['recall']:.1%}")
@@ -716,10 +785,10 @@ with tab_memory:
                         "on the cutoff in a production setting."
                     )
                     if st.button("Use suggested cutoff for this session", key="apply_calibrated_threshold"):
-                        st.session_state["nexus_memory_threshold_override"] = recommendation["threshold"]
+                        st.session_state["nexus_memory_threshold_override"] = threshold_value
                         st.success("New missions in this browser session will use the suggested cutoff.")
                     st.code(
-                        f'NEXUS_MEMORY_MAX_DISTANCE = "{recommendation["threshold"]:.6f}"',
+                        f'NEXUS_MEMORY_MAX_DISTANCE = "{threshold_value:.17g}"',
                         language="toml",
                     )
                     st.caption(
@@ -761,7 +830,7 @@ with tab_memory:
 
 with tab_activity:
     st.subheader("Mission activity")
-    tasks = manager.list_tasks(limit=500)
+    tasks = manager.list_tasks(limit=500, owner_id=session_owner_id)
     total = len(tasks)
     successful = sum(task["status"] == "SUCCESS" for task in tasks)
     failed = sum(task["status"] == "FAILED" for task in tasks)
@@ -774,7 +843,7 @@ with tab_activity:
     average_seconds = sum(completed_times) / len(completed_times) if completed_times else 0.0
 
     columns = st.columns(4)
-    columns[0].metric("Missions in this app session", total)
+    columns[0].metric("Your missions in this browser session", total)
     columns[1].metric("Reviewer-approved", successful)
     columns[2].metric("Awaiting review", waiting)
     columns[3].metric("Failed", failed)
@@ -803,5 +872,6 @@ with tab_activity:
         if st.button("Open selected mission"):
             st.session_state["active_task_id"] = selected_task
             st.toast("Mission selected. Open the Start a mission tab to inspect it.")
+            st.rerun()
     else:
         st.info("No missions have been run in this app process yet.")
