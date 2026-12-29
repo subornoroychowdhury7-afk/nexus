@@ -165,7 +165,7 @@ def resume_task(task_id: str, feedback: str = ""):
         raise KeyError(f"Task {task_id} was not found.")
 
     metadata = task.get("metadata") or {}
-    model_name = metadata.get("model_name", "gemini-2.5-flash")
+    model_name = metadata.get("model_name", "gemini-3.5-flash-lite")
     recursion_limit = int(metadata.get("recursion_limit", 25))
     graph = get_graph(model_name)
     config = make_graph_config(task_id, recursion_limit)
@@ -193,7 +193,7 @@ st.write(
 
 with st.sidebar:
     st.header("⚙️ Execution Environment")
-    default_model = os.getenv("NEXUS_GEMINI_MODEL", "gemini-2.5-flash")
+    default_model = os.getenv("NEXUS_GEMINI_MODEL", "gemini-3.5-flash-lite")
     model_name = st.text_input("Gemini model ID", value=default_model)
     recursion_limit = st.slider("Graph recursion limit", 5, 60, 25)
     st.caption("Execution mode: synchronous LangGraph run in this Streamlit process.")
