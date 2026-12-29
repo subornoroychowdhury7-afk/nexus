@@ -674,6 +674,10 @@ with tab_memory:
             stats[0].metric("Labeled query/report pairs", calibration_result["sample_pairs"])
             stats[1].metric("Relevant examples", calibration_result["positive_pairs"])
             stats[2].metric("Unrelated examples", calibration_result["negative_pairs"])
+            st.caption(
+                "Only explicitly labeled relevant and irrelevant report IDs are scored. "
+                "Unlabeled reports are ignored until their relevance is reviewed."
+            )
 
             if calibration_result["enough_data"]:
                 st.success(
