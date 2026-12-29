@@ -216,3 +216,37 @@ class NexusMemoryStore:
             self.save_memory(memory_id, document, metadata)
             imported += 1
         return imported
+
+    def seed_missing_approved_memories(self, records: List[Dict[str, Any]]) -> int:
+        """Insert starter archive reports only when their IDs are not already approved.
+
+        Existing approved reports are never overwritten by the starter snapshot.
+        A legacy record with a matching ID but a non-approved type is replaced by
+        the verified approved snapshot so it can participate in retrieval.
+        """
+        valid = [
+            record
+            for record in records
+            if isinstance(record, dict)
+            and str(record.get("id") or "").strip()
+            and str(record.get("document") or "").strip()
+            and isinstance(record.get("metadata"), dict)
+            and record["metadata"].get("type") == "approved_final_report"
+        ]
+        if not valid:
+            return 0
+
+        ids = [str(record["id"]) for record in valid]
+        existing = self.collection.get(ids=ids, include=["metadatas"])
+        existing_ids = existing.get("ids") or []
+        existing_metadatas = existing.get("metadatas") or []
+        existing_types = {
+            str(memory_id): (metadata or {}).get("type")
+            for memory_id, metadata in zip(existing_ids, existing_metadatas)
+        }
+        missing_or_unapproved = [
+            record
+            for record in valid
+            if existing_types.get(str(record["id"])) != "approved_final_report"
+        ]
+        return self.import_approved_memories(missing_or_unapproved)
