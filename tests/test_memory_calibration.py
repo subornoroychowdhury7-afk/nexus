@@ -39,6 +39,19 @@ class CalibrationScoringTests(unittest.TestCase):
         self.assertEqual(result["recommended"]["threshold"], 0.3)
         self.assertEqual(result["recommended"]["f1"], 1.0)
 
+    def test_recommendation_preserves_full_precision_boundary(self):
+        samples = [
+            {"distance": 0.30000001192092896, "relevant": True},
+            {"distance": 1.0, "relevant": False},
+        ]
+
+        result = evaluate_thresholds(samples, thresholds=[0.30000001192092896])
+
+        self.assertEqual(result["recommended"]["threshold"], 0.30000001192092896)
+        rescored = score_threshold(samples, result["recommended"]["threshold"])
+        self.assertEqual(rescored["true_positives"], 1)
+        self.assertEqual(rescored["recall"], 1.0)
+
     def test_no_recommendation_when_no_threshold_meets_precision_floor(self):
         samples = [
             {"distance": 0.3, "relevant": False},
