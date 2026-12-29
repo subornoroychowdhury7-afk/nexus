@@ -112,7 +112,7 @@ class ChromaConnectionTests(unittest.TestCase):
                 instance._settings = MagicMock()
                 instance._settings.chroma_server_ssl_verify = None
                 instance._session = old_session
-                instance.http_limits = httpx.Limits()
+                instance._http_limits = httpx.Limits()
             base_init.side_effect = initialize
 
             with patch("nexus.memory.vector_store.httpx.Client") as client_factory:
