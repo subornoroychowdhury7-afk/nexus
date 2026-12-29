@@ -16,20 +16,33 @@ class FakeCollection:
 
     def query(self, **kwargs):
         self.last_query = kwargs
-        ids = ["approved-1", "approved-2", "approved-3", "legacy-test"]
-        documents = [
-            "electricity forecasting report",
-            "load forecasting methods",
-            "distant approved report",
-            "unrelated legacy note",
-        ]
+        query_text = (kwargs.get("query_texts") or [""])[0].lower()
+
+        if "plant disease" in query_text or "leaf images" in query_text:
+            ids = ["plant-report", "electricity-report", "other-approved", "legacy-test"]
+            documents = [
+                "plant disease detection report",
+                "electricity forecasting report",
+                "distant approved report",
+                "unrelated legacy note",
+            ]
+            distances = [0.55, 1.3025810718536377, 2.8, 0.1]
+        else:
+            ids = ["electricity-report", "plant-report", "other-approved", "legacy-test"]
+            documents = [
+                "electricity forecasting report",
+                "plant disease detection report",
+                "distant approved report",
+                "unrelated legacy note",
+            ]
+            distances = [0.5934548377990723, 1.3025810718536377, 2.8, 0.1]
+
         metadatas = [
             {"type": "approved_final_report"},
             {"type": "approved_final_report"},
             {"type": "approved_final_report"},
             {"user_request": "old test"},
         ]
-        distances = [0.5934548377990723, 1.3025810718536377, 2.8, 0.1]
         if kwargs.get("where"):
             selected = [
                 i for i, metadata in enumerate(metadatas)
@@ -45,7 +58,6 @@ class FakeCollection:
         }
 
 
-
 class MemoryRetrievalTests(unittest.TestCase):
     def test_query_returns_only_close_approved_reports(self):
         store = NexusMemoryStore.__new__(NexusMemoryStore)
@@ -58,11 +70,10 @@ class MemoryRetrievalTests(unittest.TestCase):
             approved_only=True,
         )
 
-        assert [item["id"] for item in results] == ["approved-1", "approved-2"]
+        assert [item["id"] for item in results] == ["electricity-report", "plant-report"]
         assert results[0]["distance"] == 0.5934548377990723
         assert store.collection.last_query["where"] == {"type": "approved_final_report"}
         assert store.collection.last_query["include"] == ["documents", "metadatas", "distances"]
-
 
     def test_query_can_return_ranked_approved_results_without_cutoff(self):
         store = NexusMemoryStore.__new__(NexusMemoryStore)
@@ -75,9 +86,10 @@ class MemoryRetrievalTests(unittest.TestCase):
             approved_only=True,
         )
 
-        assert [item["id"] for item in results] == ["approved-1", "approved-2", "approved-3"]
+        assert [item["id"] for item in results] == [
+            "electricity-report", "plant-report", "other-approved"
+        ]
         assert results[-1]["distance"] == 2.8
-
 
     def test_default_cutoff_rejects_observed_unrelated_memory(self):
         store = NexusMemoryStore.__new__(NexusMemoryStore)
@@ -90,9 +102,21 @@ class MemoryRetrievalTests(unittest.TestCase):
             approved_only=True,
         )
 
-        # The related example (0.593...) remains eligible, while the observed
-        # unrelated electricity report (1.302...) is excluded by the 1.0 default.
-        assert [item["id"] for item in results] == ["approved-1"]
+        assert [item["id"] for item in results] == ["plant-report"]
+        assert results[0]["document"] == "plant disease detection report"
+
+    def test_default_cutoff_keeps_related_electricity_memory(self):
+        store = NexusMemoryStore.__new__(NexusMemoryStore)
+        store.collection = FakeCollection()
+
+        results = store.query_memories(
+            "electricity consumption forecasting",
+            n_results=4,
+            max_distance=get_approved_memory_max_distance(),
+            approved_only=True,
+        )
+
+        assert [item["id"] for item in results] == ["electricity-report"]
 
     def test_memory_distance_override_is_validated(self):
         assert DEFAULT_APPROVED_MEMORY_MAX_DISTANCE == 1.0
