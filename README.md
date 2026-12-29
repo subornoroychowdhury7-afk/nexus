@@ -107,7 +107,7 @@ The repository includes `render.yaml`, `chroma/Dockerfile`, and `chroma/start.sh
 - `nexus-app`: public Streamlit web service.
 - `nexus-chroma`: private Chroma server with a 1 GB persistent disk mounted at `/chroma/chroma`.
 - The Streamlit app connects to Chroma using the private service hostname and port.
-- The Chroma startup script imports the five verified starter reports from `data/approved_reports_seed.json` only when the collection is empty. It never overwrites a non-empty archive.
+- When the Streamlit app first connects, it imports only missing starter report IDs from `data/approved_reports_seed.json`. Existing approved reports are never overwritten; additional archive records remain untouched.
 
 **Deploy it:**
 
@@ -119,7 +119,7 @@ The repository includes `render.yaml`, `chroma/Dockerfile`, and `chroma/start.sh
 6. Run a mission, approve its report, then export an approved-memory backup from **Memory library**.
 7. Verify persistence by restarting/redeploying the Chroma service and confirming that the report count and a known report remain available.
 
-The included Blueprint uses Render's Starter service plan and a persistent disk. Check Render's current pricing and disk limits before deploying. Persistent disks preserve files only under their mount path, are attached to a single service instance, and have deployment/availability trade-offs. The Chroma service is private so it is not directly exposed to public traffic. For a higher-assurance deployment, also schedule backups and test restoration regularly.
+The included Blueprint uses Render's Starter service plan and a persistent disk. Check Render's current pricing and disk limits before deploying. Persistent disks preserve files only under their mount path, are attached to a single service instance, and have deployment/availability trade-offs. The Chroma service is private so it is not directly exposed to public traffic. The official Chroma image runs its native server process; the Python Streamlit app seeds the starter records over the private HTTP connection. For a higher-assurance deployment, also schedule backups and test restoration regularly.
 
 ### Chroma configuration variables
 
@@ -221,7 +221,5 @@ nexus/
     relevance_benchmark.json
   tools/
   workers/
-scripts/
-  seed_chroma_server.py
 tests/
 ```
