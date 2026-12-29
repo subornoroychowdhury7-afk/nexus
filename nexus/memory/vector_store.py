@@ -60,8 +60,6 @@ def _create_remote_client(
         if timeout_seconds is not None
         else get_chroma_request_timeout_seconds()
     )
-    original_httpx_module = _CHROMA_FASTAPI_MODULE.httpx
-
     def bounded_httpx_client(*args: Any, **kwargs: Any) -> httpx.Client:
         kwargs["timeout"] = httpx.Timeout(request_timeout)
         if transport is not None:
@@ -69,6 +67,10 @@ def _create_remote_client(
         return httpx.Client(*args, **kwargs)
 
     with _CHROMA_CLIENT_INIT_LOCK:
+        # Capture the shared factory only after acquiring the lock. Otherwise,
+        # a concurrent initializer can save another call's temporary factory
+        # and restore that stale value after the first call has finished.
+        original_httpx_module = _CHROMA_FASTAPI_MODULE.httpx
         _CHROMA_FASTAPI_MODULE.httpx = SimpleNamespace(Client=bounded_httpx_client)
         try:
             return ChromaClient(tenant=tenant, database=database, settings=settings)
