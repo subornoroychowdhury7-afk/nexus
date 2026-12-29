@@ -14,7 +14,7 @@ if os.getenv("GEMINI_API_KEY") and not os.getenv("GOOGLE_API_KEY"):
     os.environ["GOOGLE_API_KEY"] = os.environ["GEMINI_API_KEY"]
 
 from nexus.graph.builder import compile_nexus_graph
-from nexus.memory.vector_store import NexusMemoryStore
+from nexus.memory.vector_store import NexusMemoryStore, get_approved_memory_max_distance
 from nexus.workers.task_manager import NexusTaskManager
 
 st.set_page_config(page_title="NEXUS Control Deck", page_icon="🌌", layout="wide")
@@ -70,7 +70,7 @@ def get_snapshot_state(graph: Any, config: dict[str, Any], fallback: Any = None)
 def retrieve_memory_context(prompt: str) -> tuple[list[dict[str, Any]], str]:
     """Retrieve only close matches from reviewer-approved report memories."""
     memories = get_memory_store().query_memories(
-        prompt, n_results=3, max_distance=1.5, approved_only=True
+        prompt, n_results=3, max_distance=get_approved_memory_max_distance(), approved_only=True
     )
     if not memories:
         return [], "No relevant approved memories retrieved."
