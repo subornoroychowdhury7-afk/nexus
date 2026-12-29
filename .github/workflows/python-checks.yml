@@ -4,9 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches:
-      - main
-      - fix/connect-real-langgraph-workflow
+    branches: [main]
 
 jobs:
   checks:
@@ -16,7 +14,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
       - name: Compile Python modules
         run: python -m compileall -q app.py nexus tests
-      - name: Run unit tests
+      - name: Run unit and ChromaDB integration tests
         run: python -m unittest discover -s tests -v
