@@ -102,7 +102,7 @@ NEXUS supports two modes:
 
 ### Render deployment (included Blueprint)
 
-The repository includes `render.yaml`, `chroma/Dockerfile`, and `chroma/start.sh` for a two-service Render setup:
+The repository includes `render.yaml` and `chroma/Dockerfile` for a two-service Render setup:
 
 - `nexus-app`: public Streamlit web service.
 - `nexus-chroma`: private Chroma server with a 1 GB persistent disk mounted at `/data`.
