@@ -33,8 +33,8 @@ class NexusMemoryStore:
         self,
         query_text: str,
         n_results: int = 3,
-        max_distance: Optional[float] = 1.5,
-        approved_only: bool = True,
+        max_distance: Optional[float] = None,
+        approved_only: bool = False,
     ) -> List[Dict[str, Any]]:
         """Return semantically close archived reports, with Chroma distances.
 
