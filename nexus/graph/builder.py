@@ -1,10 +1,18 @@
 from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.memory import MemorySaver
-from NEXUS.nexus.graph.state import NexusState
-from NEXUS.nexus.agents.supervisor import get_supervisor_node
-from NEXUS.nexus.agents.researcher import get_researcher_node
-from NEXUS.nexus.agents.analyst import get_analyst_node
-from NEXUS.nexus.agents.reviewer import get_reviewer_node
+
+try:
+    from nexus.graph.state import NexusState
+    from nexus.agents.supervisor import get_supervisor_node
+    from nexus.agents.researcher import get_researcher_node
+    from nexus.agents.analyst import get_analyst_node
+    from nexus.agents.reviewer import get_reviewer_node
+except ModuleNotFoundError:
+    from NEXUS.nexus.graph.state import NexusState
+    from NEXUS.nexus.agents.supervisor import get_supervisor_node
+    from NEXUS.nexus.agents.researcher import get_researcher_node
+    from NEXUS.nexus.agents.analyst import get_analyst_node
+    from NEXUS.nexus.agents.reviewer import get_reviewer_node
 
 def compile_nexus_graph(llm_model_name: str = "gemini-3.5-flash-lite"):
     # Initialize worker and supervisor nodes
