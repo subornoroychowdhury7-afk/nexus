@@ -1,11 +1,22 @@
 import importlib.metadata
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from nexus.memory.vector_store import NexusMemoryStore
 
 
 class ChromaMemoryStoreTests(unittest.TestCase):
+    def setUp(self):
+        # Ensure temporary directories choose local storage even when a developer
+        # or CI runner has remote Chroma settings in its environment.
+        self.env_patch = patch.dict(
+            "os.environ",
+            {"CHROMA_HOST": "", "NEXUS_CHROMA_PATH": ""},
+        )
+        self.env_patch.start()
+        self.addCleanup(self.env_patch.stop)
+
     def test_tokenizers_is_pinned_to_compatible_major_version(self):
         version = importlib.metadata.version("tokenizers")
         major = int(version.split(".", 1)[0])
@@ -69,7 +80,7 @@ class ChromaMemoryStoreTests(unittest.TestCase):
             self.assertEqual([item["id"] for item in restored], ["approved-1"])
             self.assertIn("tomato leaf classification", restored[0]["document"])
 
-    def test_seed_adds_only_missing_or_nonapproved_ids(self):
+    def test_seed_adds_only_missing_ids_and_never_overwrites_existing_records(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             store = NexusMemoryStore(persist_dir=temp_dir)
             store.save_memory(
@@ -86,13 +97,13 @@ class ChromaMemoryStoreTests(unittest.TestCase):
             imported = store.seed_missing_approved_memories(
                 [
                     {
-                        "id": "already-approved",
+                        "id": " already-approved ",
                         "document": "The starter snapshot must not overwrite this document.",
                         "metadata": {"type": "approved_final_report"},
                     },
                     {
                         "id": "legacy-id",
-                        "document": "The verified approved report replaces the legacy record.",
+                        "document": "A starter snapshot must not replace a legacy record.",
                         "metadata": {"type": "approved_final_report"},
                     },
                     {
@@ -103,17 +114,60 @@ class ChromaMemoryStoreTests(unittest.TestCase):
                 ]
             )
 
-            self.assertEqual(imported, 2)
-            by_id = {item["id"]: item["document"] for item in store.list_approved_memories()}
+            self.assertEqual(imported, 1)
+            approved = {item["id"]: item["document"] for item in store.list_approved_memories()}
             self.assertEqual(
-                by_id["already-approved"],
+                approved["already-approved"],
                 "The live approved document must remain unchanged.",
             )
+            self.assertEqual(approved["new-id"], "A new starter approved report.")
+
+            legacy = store.collection.get(ids=["legacy-id"], include=["documents", "metadatas"])
             self.assertEqual(
-                by_id["legacy-id"],
-                "The verified approved report replaces the legacy record.",
+                legacy["documents"][0],
+                "An old record with the same ID but not approved.",
             )
-            self.assertEqual(by_id["new-id"], "A new starter approved report.")
+            self.assertEqual(legacy["metadatas"][0]["type"], "legacy")
+
+    def test_insert_only_seed_does_not_overwrite_a_restore_that_wins_the_race(self):
+        class RacingCollection:
+            def __init__(self):
+                self.records = {}
+
+            def get(self, ids, include):
+                # Simulate an administrator restore committing after the read but
+                # immediately before the starter import attempts its insert.
+                self.records["shared-id"] = {
+                    "document": "The administrator-restored report wins.",
+                    "metadata": {"type": "approved_final_report"},
+                }
+                return {"ids": [], "metadatas": []}
+
+            def add(self, ids, documents, metadatas):
+                for memory_id, document, metadata in zip(ids, documents, metadatas):
+                    self.records.setdefault(
+                        memory_id, {"document": document, "metadata": metadata}
+                    )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = NexusMemoryStore(persist_dir=temp_dir)
+            racing = RacingCollection()
+            store.collection = racing
+
+            store.seed_missing_approved_memories(
+                [
+                    {
+                        "id": "shared-id",
+                        "document": "The starter snapshot must not overwrite a concurrent restore.",
+                        "metadata": {"type": "approved_final_report"},
+                    }
+                ]
+            )
+
+            self.assertEqual(
+                racing.records["shared-id"]["document"],
+                "The administrator-restored report wins.",
+            )
 
 
 if __name__ == "__main__":
