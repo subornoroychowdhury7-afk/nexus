@@ -29,7 +29,7 @@ services:
   - type: pserv
     name: nexus-chroma
     runtime: docker
-    plan: starter
+    plan: standard
     region: singapore
     dockerfilePath: ./chroma/Dockerfile
     dockerContext: .
