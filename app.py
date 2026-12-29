@@ -19,6 +19,14 @@ from nexus.workers.task_manager import NexusTaskManager
 
 st.set_page_config(page_title="NEXUS Control Deck", page_icon="🌌", layout="wide")
 
+# Streamlit deployments may provide credentials through secrets.toml.
+try:
+    configured_secret = st.secrets.get("GOOGLE_API_KEY") or st.secrets.get("GEMINI_API_KEY")
+except Exception:
+    configured_secret = None
+if configured_secret and not os.getenv("GOOGLE_API_KEY"):
+    os.environ["GOOGLE_API_KEY"] = str(configured_secret)
+
 st.markdown(
     """
     <style>
