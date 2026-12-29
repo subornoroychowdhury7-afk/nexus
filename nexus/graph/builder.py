@@ -1,64 +1,55 @@
-from langgraph.graph import StateGraph, START, END
-from langgraph.checkpoint.memory import MemorySaver
+from langgraph.graph import END, START, StateGraph
 
 try:
-    from nexus.graph.state import NexusState
-    from nexus.agents.supervisor import get_supervisor_node
-    from nexus.agents.researcher import get_researcher_node
-    from nexus.agents.analyst import get_analyst_node
-    from nexus.agents.reviewer import get_reviewer_node
-except ModuleNotFoundError:
-    from NEXUS.nexus.graph.state import NexusState
-    from NEXUS.nexus.agents.supervisor import get_supervisor_node
-    from NEXUS.nexus.agents.researcher import get_researcher_node
-    from NEXUS.nexus.agents.analyst import get_analyst_node
-    from NEXUS.nexus.agents.reviewer import get_reviewer_node
+    from langgraph.checkpoint.memory import InMemorySaver
+except ImportError:
+    from langgraph.checkpoint.memory import MemorySaver as InMemorySaver
 
-def compile_nexus_graph(llm_model_name: str = "gemini-3.5-flash-lite"):
-    # Initialize worker and supervisor nodes
-    supervisor_node = get_supervisor_node(llm_model_name)
-    researcher_node = get_researcher_node(llm_model_name)
-    analyst_node = get_analyst_node(llm_model_name)
-    reviewer_node = get_reviewer_node(llm_model_name)
+from nexus.graph.state import NexusState
+from nexus.agents.supervisor import get_supervisor_node
+from nexus.agents.researcher import get_researcher_node
+from nexus.agents.analyst import get_analyst_node
+from nexus.agents.reviewer import get_reviewer_node
 
-    # Instantiate StateGraph with schema
+
+def compile_nexus_graph(llm_model_name: str = "gemini-2.5-flash"):
+    """Build NEXUS with an in-process reviewer checkpoint.
+
+    InMemorySaver survives Streamlit reruns while the cached graph remains alive,
+    but it is not durable across process restarts.
+    """
     workflow = StateGraph(NexusState)
+    workflow.add_node("supervisor", get_supervisor_node(llm_model_name))
+    workflow.add_node("researcher", get_researcher_node(llm_model_name))
+    workflow.add_node("analyst", get_analyst_node(llm_model_name))
+    workflow.add_node("reviewer", get_reviewer_node(llm_model_name))
 
-    # Add processing nodes
-    workflow.add_node("supervisor", supervisor_node)
-    workflow.add_node("researcher", researcher_node)
-    workflow.add_node("analyst", analyst_node)
-    workflow.add_node("reviewer", reviewer_node)
-
-    # Define connections
     workflow.add_edge(START, "supervisor")
     workflow.add_edge("researcher", "supervisor")
     workflow.add_edge("analyst", "supervisor")
     workflow.add_edge("reviewer", "supervisor")
 
-    # Configure dynamic conditional routing
-    def router_condition(state):
-        next_dest = state.get("current_agent", "supervisor")
-        if next_dest in ["researcher", "analyst", "reviewer"]:
-            return next_dest
-        return END
+    def route_from_supervisor(state: NexusState):
+        destination = state.get("current_agent", "supervisor")
+        if destination in {"researcher", "analyst", "reviewer"}:
+            return destination
+        if destination == "__end__":
+            return END
+        raise ValueError(f"Supervisor returned an invalid route: {destination}")
 
     workflow.add_conditional_edges(
         "supervisor",
-        router_condition,
+        route_from_supervisor,
         {
             "researcher": "researcher",
             "analyst": "analyst",
             "reviewer": "reviewer",
-            "__end__": END
-        }
+            END: END,
+        },
     )
 
-    # Initialize in-memory persistent checkpointer for workflow interruption
-    checkpointer = MemorySaver()
-
-    # Compile workflow with an interrupt BEFORE entering the reviewer node
+    checkpointer = InMemorySaver()
     return workflow.compile(
         checkpointer=checkpointer,
-        interrupt_before=["reviewer"]
+        interrupt_before=["reviewer"],
     )
