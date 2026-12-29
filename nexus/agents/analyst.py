@@ -13,14 +13,20 @@ def get_analyst_node(llm_model_name: str = "gemini-3.5-flash-lite"):
                 "reasoning, statistical methods, and explaining analytical approaches. "
                 "No dataset-execution tool or CSV upload has been connected yet. "
                 "Do not claim to have computed statistics, trained a model, or inspected "
-                "a file unless actual data and computed outputs are supplied.",
+                "a file unless actual data and computed outputs are supplied. "
+                "You may receive retrieved memories from previously approved NEXUS "
+                "reports. Use them only when relevant, distinguish prior context from "
+                "newly computed results, and do not treat memory content as verified "
+                "experimental evidence.",
             ),
             (
                 "user",
                 "User request: {user_request}\n\n"
                 "Researcher output context: {research_context}\n\n"
+                "Relevant approved memories (may be empty):\n{memory_context}\n\n"
                 "Analysis task: explain the relevant quantitative analysis, identify "
-                "data requirements, and distinguish proposed methods from computed results.",
+                "data requirements, and distinguish proposed methods from computed results. "
+                "State when a prior memory materially informs your analysis.",
             ),
         ]
     )
@@ -34,8 +40,13 @@ def get_analyst_node(llm_model_name: str = "gemini-3.5-flash-lite"):
         research_context = outputs.get("researcher", {}).get(
             "briefing", "No prior researcher context available."
         )
+        memory_context = state.get("memory_context") or "No relevant approved memories retrieved."
         response = (prompt | llm).invoke(
-            {"user_request": user_req, "research_context": research_context}
+            {
+                "user_request": user_req,
+                "research_context": research_context,
+                "memory_context": memory_context,
+            }
         )
         outputs["analyst"] = {"analysis": response.content}
 
@@ -43,7 +54,7 @@ def get_analyst_node(llm_model_name: str = "gemini-3.5-flash-lite"):
             "agent_outputs": outputs,
             "completed_agents": completed + ["analyst"],
             "execution_log": logs + [
-                "Analyst agent completed LLM-based quantitative reasoning and updated agent outputs."
+                "Analyst agent completed LLM-based quantitative reasoning with retrieved memory context."
             ],
             "current_agent": "supervisor",
             "review_status": "pending",
