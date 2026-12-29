@@ -4,10 +4,11 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import httpx
+from chromadb.config import DEFAULT_DATABASE, DEFAULT_TENANT, Settings
 
 from nexus.memory.vector_store import (
-    BoundedFastAPI,
     NexusMemoryStore,
+    _create_remote_client,
     get_chroma_request_timeout_seconds,
 )
 
@@ -25,19 +26,23 @@ class ChromaConnectionTests(unittest.TestCase):
             self.assertFalse(store.storage_info["durable"])
             self.assertEqual(persistent.call_args.kwargs["path"], temp_dir)
 
-    def test_remote_private_server_uses_bounded_api_client(self):
+    def test_remote_private_server_uses_supported_builtin_api(self):
         with patch.dict(
             os.environ,
-            {"CHROMA_HOST": "nexus-chroma.internal", "CHROMA_PORT": "8000", "CHROMA_SSL": "false"},
+            {
+                "CHROMA_HOST": "nexus-chroma.internal",
+                "CHROMA_PORT": "8000",
+                "CHROMA_SSL": "false",
+            },
             clear=True,
         ):
-            with patch("nexus.memory.vector_store.ChromaClient") as client:
-                client.return_value = MagicMock()
+            with patch("nexus.memory.vector_store._create_remote_client") as create_client:
+                create_client.return_value = MagicMock()
                 store = NexusMemoryStore()
 
-        client.assert_called_once()
-        settings = client.call_args.kwargs["settings"]
-        self.assertEqual(settings.chroma_api_impl, "nexus.memory.vector_store.BoundedFastAPI")
+        create_client.assert_called_once()
+        settings = create_client.call_args.args[0]
+        self.assertEqual(settings.chroma_api_impl, "chromadb.api.fastapi.FastAPI")
         self.assertEqual(settings.chroma_server_host, "nexus-chroma.internal")
         self.assertEqual(settings.chroma_server_http_port, 8000)
         self.assertFalse(settings.chroma_server_ssl_enabled)
@@ -50,11 +55,11 @@ class ChromaConnectionTests(unittest.TestCase):
             {"CHROMA_HOST": "https://db.example.test/chroma", "CHROMA_SSL": "true"},
             clear=True,
         ):
-            with patch("nexus.memory.vector_store.ChromaClient") as client:
-                client.return_value = MagicMock()
+            with patch("nexus.memory.vector_store._create_remote_client") as create_client:
+                create_client.return_value = MagicMock()
                 NexusMemoryStore()
 
-        settings = client.call_args.kwargs["settings"]
+        settings = create_client.call_args.args[0]
         self.assertEqual(settings.chroma_server_host, "https://db.example.test/chroma")
         self.assertTrue(settings.chroma_server_ssl_enabled)
 
@@ -68,11 +73,11 @@ class ChromaConnectionTests(unittest.TestCase):
             },
             clear=True,
         ):
-            with patch("nexus.memory.vector_store.ChromaClient") as client:
-                client.return_value = MagicMock()
+            with patch("nexus.memory.vector_store._create_remote_client") as create_client:
+                create_client.return_value = MagicMock()
                 NexusMemoryStore()
 
-        settings = client.call_args.kwargs["settings"]
+        settings = create_client.call_args.args[0]
         self.assertEqual(
             settings.chroma_client_auth_provider,
             "chromadb.auth.token_authn.TokenAuthClientProvider",
@@ -104,27 +109,55 @@ class ChromaConnectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "between 1 and 120"):
             get_chroma_request_timeout_seconds("121")
 
-    def test_bounded_fastapi_replaces_unbounded_transport(self):
-        old_session = MagicMock()
-        old_session.headers = {"Authorization": "Bearer test"}
-        with patch("nexus.memory.vector_store.ChromaFastAPI.__init__", autospec=True) as base_init:
-            def initialize(instance, system):
-                instance._settings = MagicMock()
-                instance._settings.chroma_server_ssl_verify = None
-                instance._session = old_session
-                instance._http_limits = httpx.Limits()
-            base_init.side_effect = initialize
+    def test_real_chroma_client_constructs_with_bounded_builtin_fastapi(self):
+        seen_paths = []
 
-            with patch("nexus.memory.vector_store.httpx.Client") as client_factory:
-                new_session = MagicMock()
-                new_session.headers = MagicMock()
-                client_factory.return_value = new_session
-                BoundedFastAPI(MagicMock())
+        def respond(request):
+            seen_paths.append(request.url.path)
+            path = request.url.path
+            if path.endswith("/auth/identity"):
+                payload = {"user_id": "nexus-test-user"}
+            elif path.endswith(f"/tenants/{DEFAULT_TENANT}"):
+                payload = {"name": DEFAULT_TENANT}
+            elif path.endswith(
+                f"/tenants/{DEFAULT_TENANT}/databases/{DEFAULT_DATABASE}"
+            ):
+                payload = {
+                    "id": "00000000-0000-0000-0000-000000000001",
+                    "name": DEFAULT_DATABASE,
+                    "tenant": DEFAULT_TENANT,
+                }
+            elif path.endswith("/heartbeat"):
+                payload = {"nanosecond heartbeat": 123}
+            else:
+                return httpx.Response(404, json={"error": "NotFound", "message": path}, request=request)
+            return httpx.Response(200, json=payload, request=request)
 
-        self.assertEqual(client_factory.call_args.kwargs["timeout"], httpx.Timeout(15.0))
-        self.assertEqual(client_factory.call_args.kwargs["limits"], httpx.Limits())
-        new_session.headers.update.assert_called_once_with({"Authorization": "Bearer test"})
-        old_session.close.assert_called_once()
+        transport = httpx.MockTransport(respond)
+        settings = Settings(
+            chroma_api_impl="chromadb.api.fastapi.FastAPI",
+            chroma_server_host="chroma.example.test",
+            chroma_server_http_port=8000,
+            chroma_server_ssl_enabled=False,
+        )
+
+        # This invokes the real chromadb Client constructor and real FastAPI
+        # API implementation. Only network responses are simulated.
+        client = _create_remote_client(
+            settings,
+            DEFAULT_TENANT,
+            DEFAULT_DATABASE,
+            timeout_seconds=7.5,
+            transport=transport,
+        )
+        try:
+            self.assertEqual(settings.chroma_api_impl, "chromadb.api.fastapi.FastAPI")
+            self.assertEqual(client._server._session._timeout, httpx.Timeout(7.5))
+            self.assertEqual(client.heartbeat(), 123)
+            self.assertTrue(any(path.endswith("/auth/identity") for path in seen_paths))
+            self.assertTrue(any(path.endswith("/heartbeat") for path in seen_paths))
+        finally:
+            client.close()
 
 
 if __name__ == "__main__":
