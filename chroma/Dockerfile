@@ -1,14 +1,10 @@
 FROM chromadb/chroma:1.5.9
 
+# The official Chroma image is a Rust server image. The Streamlit app seeds
+# verified starter reports through HttpClient after the server becomes available.
 ENV IS_PERSISTENT=TRUE
 ENV PERSIST_DIRECTORY=/chroma/chroma
 ENV ANONYMIZED_TELEMETRY=FALSE
 
-WORKDIR /app
-COPY data/approved_reports_seed.json /app/approved_reports_seed.json
-COPY scripts/seed_chroma_server.py /app/seed_chroma_server.py
-COPY chroma/start.sh /app/start.sh
-RUN chmod +x /app/start.sh
-
 EXPOSE 8000
-ENTRYPOINT ["/app/start.sh"]
+CMD ["run", "--path", "/chroma/chroma", "--host", "0.0.0.0", "--port", "8000"]
