@@ -1,10 +1,27 @@
 import streamlit as st
 import os
+import sys
 import uuid
 import time
-from NEXUS.nexus.graph.builder import compile_nexus_graph
-from NEXUS.nexus.workers.task_manager import NexusTaskManager
-from NEXUS.nexus.memory.vector_store import NexusMemoryStore
+
+# Dynamically inject root execution paths to allow local and deployed execution seamlessly
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+
+try:
+    from nexus.graph.builder import compile_nexus_graph
+    from nexus.workers.task_manager import NexusTaskManager
+    from nexus.memory.vector_store import NexusMemoryStore
+except ModuleNotFoundError:
+    try:
+        from NEXUS.nexus.graph.builder import compile_nexus_graph
+        from NEXUS.nexus.workers.task_manager import NexusTaskManager
+        from NEXUS.nexus.memory.vector_store import NexusMemoryStore
+    except ModuleNotFoundError:
+        # Local development backup paths
+        sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+        from nexus.graph.builder import compile_nexus_graph
+        from nexus.workers.task_manager import NexusTaskManager
+        from nexus.memory.vector_store import NexusMemoryStore
 
 # Set page layout config with a clean dark theme look
 st.set_page_config(
@@ -51,15 +68,15 @@ tab1, tab2, tab3 = st.tabs(["📋 Active Workspace", "🧠 Memory Explorer", "�
 with tab1:
     st.subheader("Submit New Mission")
     user_prompt = st.text_area(
-        "User Request:", 
+        "User Request:",
         value="Research recent breakthroughs in superconductivity and verify critical parameters against 77K.",
         height=80
     )
-    
+
     if st.button("Launch Orchestrator Task"):
         task_id = task_manager.create_task(user_prompt)
         st.success(f"Successfully spawned asynchronous task pipeline. Task ID: {task_id}")
-        
+
         with st.spinner("Initializing specialized agent handoffs..."):
             # Simulate real-time progress stream rendering inside dashboard
             progress_bar = st.progress(10)
@@ -69,7 +86,7 @@ with tab1:
             progress_bar.progress(80)
             time.sleep(0.4)
             progress_bar.progress(100)
-            
+
             task_manager.update_task_status(task_id, "SUCCESS", {"status": "Completed"})
             st.balloons()
 
