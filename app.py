@@ -49,13 +49,22 @@ def get_task_manager() -> NexusTaskManager:
 
 @st.cache_resource(show_spinner=False)
 def get_memory_store() -> NexusMemoryStore:
-    return NexusMemoryStore(persist_dir=str(DATA_DIR))
+    try:
+        max_distance = float(os.getenv("NEXUS_MEMORY_MAX_DISTANCE", "1.5"))
+        if max_distance < 0:
+            max_distance = 1.5
+    except (TypeError, ValueError):
+        max_distance = 1.5
+    return NexusMemoryStore(
+        persist_dir=str(DATA_DIR),
+        max_distance=max_distance,
+    )
 
 
 @st.cache_resource(show_spinner=False)
 def get_graph(model_name: str):
     # Cached for the life of this Streamlit process so the in-memory
-    # LangGraph checkpointer survives normal Streamlit reruns.
+    # checkpointer survives normal Streamlit reruns.
     return compile_nexus_graph(model_name)
 
 
@@ -84,6 +93,7 @@ def save_report_memory(task_id: str, report: str, model_name: str) -> None:
             "model": model_name,
             "created_at": datetime.now(timezone.utc).isoformat(),
             "type": "approved_final_report",
+            "status": "approved",
         },
     )
 
@@ -136,6 +146,32 @@ def run_task(task_id: str, prompt: str, model_name: str, recursion_limit: int):
     graph = get_graph(model_name)
     config = make_graph_config(task_id, recursion_limit)
 
+    # Retrieval is fail-open: a memory-store outage must not prevent a new mission.
+    retrieved_memories = []
+    try:
+        retrieved_memories = get_memory_store().query_memories(
+            prompt,
+            n_results=3,
+            approved_only=True,
+        )
+        if retrieved_memories:
+            memory_ids = ", ".join(item["id"] for item in retrieved_memories)
+            retrieval_log = (
+                f"Memory retrieval found {len(retrieved_memories)} relevant "
+                f"approved report(s): {memory_ids}. Context will be supplied "
+                "to the Researcher and Analyst."
+            )
+        else:
+            retrieval_log = (
+                "Memory retrieval found no relevant approved reports; agents "
+                "will proceed without prior memory context."
+            )
+    except Exception as exc:
+        retrieval_log = (
+            "Memory retrieval failed; continuing without prior memory context: "
+            f"{exc}"
+        )
+
     initial_state = {
         "user_request": prompt,
         "messages": [],
@@ -147,8 +183,9 @@ def run_task(task_id: str, prompt: str, model_name: str, recursion_limit: int):
         "task_status": {"overall": "RUNNING"},
         "review_status": "pending",
         "human_feedback": None,
-        "execution_log": [],
+        "execution_log": [retrieval_log],
         "final_report": None,
+        "retrieved_memories": retrieved_memories,
     }
 
     manager.update_task_status(task_id, "RUNNING")
@@ -187,8 +224,8 @@ manager = get_task_manager()
 
 st.title("🌌 NEXUS — Multi-Agent Orchestration Control Deck")
 st.write(
-    "Run a real LangGraph workflow with a Gemini-backed supervisor, "
-    "specialist agents, a reviewer checkpoint and execution history."
+    "Run a LangGraph workflow with a Gemini-backed supervisor, specialist agents, "
+    "relevant approved-memory retrieval, a reviewer checkpoint and execution history."
 )
 
 with st.sidebar:
@@ -197,6 +234,10 @@ with st.sidebar:
     model_name = st.text_input("Gemini model ID", value=default_model)
     recursion_limit = st.slider("Graph recursion limit", 5, 60, 25)
     st.caption("Execution mode: synchronous LangGraph run in this Streamlit process.")
+    st.caption(
+        "Memory retrieval distance cutoff: "
+        f"{get_memory_store().max_distance:.2f} (smaller Chroma distances are closer)."
+    )
 
     api_configured = bool(os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY"))
     if api_configured:
@@ -238,7 +279,7 @@ with tab_workspace:
                 },
             )
             st.session_state["active_task_id"] = task_id
-            with st.spinner("Executing the LangGraph workflow..."):
+            with st.spinner("Retrieving relevant memory and executing the LangGraph workflow..."):
                 try:
                     _, status = run_task(
                         task_id, user_prompt.strip(), model_name.strip(), int(recursion_limit)
@@ -319,6 +360,28 @@ with tab_workspace:
                 else:
                     st.info("No agent log entries were recorded.")
 
+            retrieved_memories = state.get("retrieved_memories") or []
+            with st.expander(
+                f"🧠 Memory context supplied to agents ({len(retrieved_memories)})"
+            ):
+                if retrieved_memories:
+                    st.caption(
+                        "These approved internal reports were supplied to both the "
+                        "Researcher and Analyst as background context."
+                    )
+                    for item in retrieved_memories:
+                        distance = item.get("distance")
+                        distance_label = (
+                            f"Chroma distance: {distance:.4f}"
+                            if distance is not None else "Distance unavailable"
+                        )
+                        st.markdown(f"**Memory: {item.get('id', 'unknown')}**")
+                        st.caption(distance_label + " · smaller is closer")
+                        st.write(item.get("document", ""))
+                        st.json(item.get("metadata") or {})
+                else:
+                    st.info("No relevant approved memories were injected for this mission.")
+
             with st.expander("Agent outputs"):
                 outputs = state.get("agent_outputs") or {}
                 if outputs:
@@ -354,23 +417,33 @@ with tab_workspace:
 with tab_memory:
     st.subheader("🧠 Approved Report Memory")
     st.caption(
-        "Semantic archive of completed, reviewer-approved reports. "
-        "Retrieved memories are not yet automatically injected into agent prompts."
+        "Semantic archive of reviewer-approved reports. Relevant approved memories "
+        "are retrieved at mission start and injected into the Researcher and Analyst. "
+        "Search results outside the configured distance cutoff are omitted."
     )
-    memory_query = st.text_input("Search saved reports", placeholder="e.g. renewable energy forecasting")
+    memory_query = st.text_input(
+        "Search saved reports", placeholder="e.g. renewable energy forecasting"
+    )
     if st.button("Search Memory"):
         if not memory_query.strip():
             st.warning("Enter a search query.")
         else:
             try:
-                memories = get_memory_store().query_memories(memory_query.strip(), n_results=5)
+                memories = get_memory_store().query_memories(
+                    memory_query.strip(), n_results=5, approved_only=True
+                )
                 if memories:
                     for item in memories:
+                        distance = item.get("distance")
                         with st.expander(f"Memory: {item['id']}"):
+                            if distance is not None:
+                                st.caption(
+                                    f"Chroma distance: {distance:.4f} · smaller is closer"
+                                )
                             st.write(item["document"])
                             st.json(item.get("metadata") or {})
                 else:
-                    st.info("No matching saved reports were found.")
+                    st.info("No relevant approved reports were found within the distance cutoff.")
             except Exception as exc:
                 st.error(f"Memory search failed: {exc}")
 
