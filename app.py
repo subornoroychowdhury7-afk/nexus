@@ -258,7 +258,7 @@ def update_after_graph_run(
                 clear_calibration_result()
             except Exception as exc:
                 result["memory_warning"] = str(exc)
-                manager.update_task_status(task_id, status, result=result)
+                manager.update_task_status(task_id, status, result=result, owner_id=owner_id)
 
     return state, status
 
