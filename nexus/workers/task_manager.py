@@ -22,8 +22,13 @@ class NexusTaskManager:
         return cls._instance
 
     def create_task(
-        self, user_request: str, metadata: Optional[Dict[str, Any]] = None
+        self,
+        user_request: str,
+        metadata: Optional[Dict[str, Any]] = None,
+        owner_id: Optional[str] = None,
     ) -> str:
+        if not owner_id:
+            raise ValueError("A session owner ID is required to create a mission.")
         task_id = f"task_{uuid.uuid4().hex[:10]}"
         now = datetime.now(timezone.utc).isoformat()
         with self._tasks_lock:
@@ -34,6 +39,7 @@ class NexusTaskManager:
                 "result": None,
                 "error": None,
                 "metadata": metadata or {},
+                "owner_id": str(owner_id),
                 "created_at": now,
                 "updated_at": now,
             }
@@ -45,10 +51,11 @@ class NexusTaskManager:
         status: str,
         result: Optional[Any] = None,
         error: Optional[str] = None,
+        owner_id: Optional[str] = None,
     ) -> None:
         with self._tasks_lock:
             task = self._tasks.get(task_id)
-            if task is None:
+            if task is None or not owner_id or task.get("owner_id") != str(owner_id):
                 return
             task["status"] = status
             task["updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -57,14 +64,23 @@ class NexusTaskManager:
             if error is not None:
                 task["error"] = error
 
-    def get_task(self, task_id: Optional[str]) -> Optional[Dict[str, Any]]:
-        if not task_id:
+    def get_task(
+        self, task_id: Optional[str], owner_id: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
+        if not task_id or not owner_id:
             return None
         with self._tasks_lock:
             task = self._tasks.get(task_id)
-            return dict(task) if task is not None else None
+            if task is None or task.get("owner_id") != str(owner_id):
+                return None
+            return dict(task)
 
-    def list_tasks(self, limit: int = 50):
+    def list_tasks(self, limit: int = 50, owner_id: Optional[str] = None):
+        if not owner_id:
+            return []
         with self._tasks_lock:
-            tasks = list(self._tasks.values())
+            tasks = [
+                task for task in self._tasks.values()
+                if task.get("owner_id") == str(owner_id)
+            ]
         return list(reversed(tasks[-max(1, int(limit)):]))
