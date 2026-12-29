@@ -64,17 +64,22 @@ def get_supervisor_node(llm_model_name: str = "gemini-2.5-flash"):
             }
         )
 
-        next_agent = decision.next_agent
-        # Enforce the key invariant even if the model routes badly.
+        # Keep the normal path deterministic: both specialist nodes run once
+        # before quality review. If review requests changes, the LLM chooses
+        # which specialist should revisit its work.
         if review_status == "approved":
             next_agent = "__end__"
-        elif next_agent == "__end__":
-            if "researcher" not in completed:
-                next_agent = "researcher"
-            elif "analyst" not in completed:
-                next_agent = "analyst"
+        elif review_status == "needs_revision":
+            if decision.next_agent in {"researcher", "analyst"}:
+                next_agent = decision.next_agent
             else:
-                next_agent = "reviewer"
+                next_agent = "analyst" if "analyst" in completed else "researcher"
+        elif "researcher" not in completed:
+            next_agent = "researcher"
+        elif "analyst" not in completed:
+            next_agent = "analyst"
+        else:
+            next_agent = "reviewer"
 
         new_log = f"Supervisor chose route: {next_agent}. Reason: {decision.reasoning}"
         return {
