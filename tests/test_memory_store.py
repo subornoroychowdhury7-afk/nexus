@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from nexus.memory.vector_store import NexusMemoryStore
+from nexus.workers.task_manager import NexusTaskManager
 
 
 class ChromaMemoryStoreTests(unittest.TestCase):
@@ -168,6 +169,37 @@ class ChromaMemoryStoreTests(unittest.TestCase):
                 racing.records["shared-id"]["document"],
                 "The administrator-restored report wins.",
             )
+
+
+class TaskOwnershipTests(unittest.TestCase):
+    def setUp(self):
+        self.manager = NexusTaskManager()
+        with self.manager._tasks_lock:
+            self.manager._tasks.clear()
+
+    def test_task_is_visible_only_to_its_owner(self):
+        task_id = self.manager.create_task("private mission prompt", owner_id="session-a")
+        self.assertIsNotNone(self.manager.get_task(task_id, owner_id="session-a"))
+        self.assertIsNone(self.manager.get_task(task_id, owner_id="session-b"))
+        self.assertEqual(
+            [task["task_id"] for task in self.manager.list_tasks(owner_id="session-a")],
+            [task_id],
+        )
+        self.assertEqual(self.manager.list_tasks(owner_id="session-b"), [])
+
+    def test_unowned_legacy_task_is_not_exposed_to_a_session(self):
+        with self.manager._tasks_lock:
+            self.manager._tasks["legacy"] = {
+                "task_id": "legacy",
+                "user_request": "old task",
+                "status": "SUCCESS",
+            }
+        self.assertIsNone(self.manager.get_task("legacy", owner_id="session-a"))
+        self.assertEqual(self.manager.list_tasks(owner_id="session-a"), [])
+
+    def test_owner_id_is_required_when_creating_tasks(self):
+        with self.assertRaisesRegex(ValueError, "owner ID is required"):
+            self.manager.create_task("mission")
 
 
 if __name__ == "__main__":
