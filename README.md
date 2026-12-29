@@ -84,7 +84,7 @@ The Memory Library includes a benchmark of human-labeled example queries and rel
 
 Calibration:
 - queries all approved reports for each benchmark question;
-- compares the returned report IDs with the labeled relevant IDs;
+- compares returned IDs with explicitly labeled relevant and irrelevant IDs; newly archived, unlabeled reports are excluded from the metric calculations;
 - evaluates candidate L2 cutoffs using precision, recall and F1;
 - prefers a cutoff that meets the selected precision floor, with F1 and recall used to compare eligible candidates;
 - refuses to recommend a new cutoff when the sample is too small.
