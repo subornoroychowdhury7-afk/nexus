@@ -37,7 +37,7 @@ services:
     dockerContext: .
     disk:
       name: nexus-chroma-data
-      mountPath: /data
+      mountPath: /chroma/chroma
       sizeGB: 1
     envVars:
       - key: PORT
