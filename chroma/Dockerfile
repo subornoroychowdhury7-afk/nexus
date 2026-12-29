@@ -1,5 +1,5 @@
 FROM chromadb/chroma:1.5.9
 
-# Keep the official image's v1.x entrypoint and config. Current Chroma Docker
-# images persist their database under /data; Render mounts the durable disk there.
+# Keep the official image's entrypoint and config. The 1.5.9 image works from
+# /chroma and defaults to ./chroma; Render mounts the durable disk at /chroma/chroma.
 EXPOSE 8000
