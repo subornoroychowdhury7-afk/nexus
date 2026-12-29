@@ -52,7 +52,8 @@ class CalibrationScoringTests(unittest.TestCase):
 
 class FakeMemoryStore:
     def __init__(self):
-        self.records = [{"id": f"report-{i}"} for i in range(7)]
+        # Reports 7 and 8 are intentionally unlabeled and must not count as negative.
+        self.records = [{"id": f"report-{i}"} for i in range(9)]
 
     def list_approved_memories(self):
         return self.records
@@ -61,23 +62,38 @@ class FakeMemoryStore:
         self.assert_query_contract(n_results, max_distance, approved_only)
         return [
             {"id": f"report-{i}", "distance": distance, "document": "sample"}
-            for i, distance in enumerate([0.1, 0.2, 0.3, 0.7, 0.8, 1.1, 1.2])
+            for i, distance in enumerate([0.1, 0.2, 0.3, 0.7, 0.8, 1.1, 1.2, 1.3, 1.4])
         ]
 
     @staticmethod
     def assert_query_contract(n_results, max_distance, approved_only):
-        assert n_results == 7
+        assert n_results == 9
         assert max_distance is None
         assert approved_only is True
 
 
 class ArchiveCalibrationTests(unittest.TestCase):
-    def test_archive_calibration_needs_multiple_labeled_queries_and_both_classes(self):
+    def test_unlabeled_reports_are_ignored_during_calibration(self):
         store = FakeMemoryStore()
         cases = [
-            {"name": "case-a", "query": "topic a", "expected_memory_ids": ["report-0", "report-1"]},
-            {"name": "case-b", "query": "topic b", "expected_memory_ids": ["report-0", "report-1"]},
-            {"name": "case-c", "query": "topic c", "expected_memory_ids": ["report-0", "report-1"]},
+            {
+                "name": "case-a",
+                "query": "topic a",
+                "relevant_memory_ids": ["report-0", "report-1"],
+                "irrelevant_memory_ids": ["report-2", "report-3", "report-4", "report-5", "report-6"],
+            },
+            {
+                "name": "case-b",
+                "query": "topic b",
+                "relevant_memory_ids": ["report-0", "report-1"],
+                "irrelevant_memory_ids": ["report-2", "report-3", "report-4", "report-5", "report-6"],
+            },
+            {
+                "name": "case-c",
+                "query": "topic c",
+                "relevant_memory_ids": ["report-0", "report-1"],
+                "irrelevant_memory_ids": ["report-2", "report-3", "report-4", "report-5", "report-6"],
+            },
         ]
 
         result = calibrate_archive(store, cases=cases, min_precision=0.9)
@@ -86,12 +102,18 @@ class ArchiveCalibrationTests(unittest.TestCase):
         self.assertEqual(result["sample_pairs"], 21)
         self.assertEqual(result["positive_pairs"], 6)
         self.assertEqual(result["negative_pairs"], 15)
+        self.assertEqual(result["unlabeled_reports_ignored"], 2)
         self.assertEqual(len(result["completed_cases"]), 3)
 
-    def test_missing_expected_memory_skips_case(self):
+    def test_missing_relevant_memory_skips_case(self):
         store = FakeMemoryStore()
         cases = [
-            {"name": "missing", "query": "topic", "expected_memory_ids": ["not-in-archive"]}
+            {
+                "name": "missing",
+                "query": "topic",
+                "relevant_memory_ids": ["not-in-archive"],
+                "irrelevant_memory_ids": ["report-2"],
+            }
         ]
 
         result = calibrate_archive(store, cases=cases)
@@ -99,6 +121,22 @@ class ArchiveCalibrationTests(unittest.TestCase):
         self.assertFalse(result["enough_data"])
         self.assertEqual(result["sample_pairs"], 0)
         self.assertEqual(len(result["skipped_cases"]), 1)
+
+    def test_overlapping_labels_skip_case(self):
+        store = FakeMemoryStore()
+        cases = [
+            {
+                "name": "overlap",
+                "query": "topic",
+                "relevant_memory_ids": ["report-0"],
+                "irrelevant_memory_ids": ["report-0", "report-2"],
+            }
+        ]
+
+        result = calibrate_archive(store, cases=cases)
+
+        self.assertEqual(result["sample_pairs"], 0)
+        self.assertIn("overlapping_labels", result["skipped_cases"][0])
 
 
 if __name__ == "__main__":
