@@ -689,8 +689,10 @@ with tab_memory:
                     perf[1].metric("Recall", f"{recommendation['recall']:.1%}")
                     perf[2].metric("F1 score", f"{recommendation['f1']:.3f}")
                     st.caption(
-                        "This is a benchmark-specific recommendation based on the current archive "
-                        "and its human-labeled examples, not a universal threshold or probability."
+                        "These precision, recall and F1 values are measured on the same labeled examples "
+                        "used to select this cutoff (in-sample results). They are archive-specific, not a "
+                        "universal threshold or probability. Use a separate hold-out set before relying "
+                        "on the cutoff in a production setting."
                     )
                     if st.button("Use suggested cutoff for this session", key="apply_calibrated_threshold"):
                         st.session_state["nexus_memory_threshold_override"] = recommendation["threshold"]
