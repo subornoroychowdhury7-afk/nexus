@@ -19,7 +19,6 @@ from nexus.workers.task_manager import NexusTaskManager
 
 st.set_page_config(page_title="NEXUS Control Deck", page_icon="🌌", layout="wide")
 
-# Streamlit deployments may provide credentials through secrets.toml.
 try:
     configured_secret = st.secrets.get("GOOGLE_API_KEY") or st.secrets.get("GEMINI_API_KEY")
 except Exception:
@@ -54,16 +53,11 @@ def get_memory_store() -> NexusMemoryStore:
 
 @st.cache_resource(show_spinner=False)
 def get_graph(model_name: str):
-    # Cached for the life of this Streamlit process so the in-memory
-    # LangGraph checkpointer survives normal Streamlit reruns.
     return compile_nexus_graph(model_name)
 
 
 def make_graph_config(task_id: str, recursion_limit: int) -> dict[str, Any]:
-    return {
-        "configurable": {"thread_id": task_id},
-        "recursion_limit": int(recursion_limit),
-    }
+    return {"configurable": {"thread_id": task_id}, "recursion_limit": int(recursion_limit)}
 
 
 def get_snapshot_state(graph: Any, config: dict[str, Any], fallback: Any = None):
@@ -71,6 +65,30 @@ def get_snapshot_state(graph: Any, config: dict[str, Any], fallback: Any = None)
     state = snapshot.values if snapshot and snapshot.values else fallback or {}
     next_nodes = tuple(snapshot.next or ()) if snapshot else ()
     return state, next_nodes
+
+
+def retrieve_memory_context(prompt: str) -> tuple[list[dict[str, Any]], str]:
+    """Retrieve only close matches from reviewer-approved report memories."""
+    memories = get_memory_store().query_memories(
+        prompt, n_results=3, max_distance=1.5, approved_only=True
+    )
+    if not memories:
+        return [], "No relevant approved memories retrieved."
+
+    context_parts = []
+    for index, item in enumerate(memories, start=1):
+        metadata = item.get("metadata") or {}
+        task_id = metadata.get("task_id") or item.get("id", "unknown")
+        context_parts.append(
+            f"[Memory {index} | task_id={task_id} | distance={item.get('distance')}]
+"
+            f"{str(item.get('document') or '')[:4000]}"
+        )
+    return memories, "
+
+---
+
+".join(context_parts)
 
 
 def save_report_memory(task_id: str, report: str, model_name: str) -> None:
@@ -118,6 +136,7 @@ def update_after_graph_run(
         "elapsed_seconds": round(total_elapsed, 3),
         "model_name": model_name,
         "last_error": None,
+        "retrieved_memories": state.get("retrieved_memories", []),
     }
     manager.update_task_status(task_id, status, result=result)
 
@@ -136,6 +155,20 @@ def run_task(task_id: str, prompt: str, model_name: str, recursion_limit: int):
     graph = get_graph(model_name)
     config = make_graph_config(task_id, recursion_limit)
 
+    # Memory retrieval is deliberately non-fatal: an archive outage must not
+    # prevent a new mission from running.
+    try:
+        retrieved_memories, memory_context = retrieve_memory_context(prompt)
+        memory_log = (
+            f"Memory retrieval found {len(retrieved_memories)} relevant approved report(s)."
+            if retrieved_memories
+            else "Memory retrieval found no relevant approved reports."
+        )
+    except Exception as exc:
+        retrieved_memories = []
+        memory_context = "Memory retrieval was unavailable; proceed without archived context."
+        memory_log = f"Memory retrieval warning (mission continues without memory): {exc}"
+
     initial_state = {
         "user_request": prompt,
         "messages": [],
@@ -147,8 +180,10 @@ def run_task(task_id: str, prompt: str, model_name: str, recursion_limit: int):
         "task_status": {"overall": "RUNNING"},
         "review_status": "pending",
         "human_feedback": None,
-        "execution_log": [],
+        "execution_log": [memory_log],
         "final_report": None,
+        "memory_context": memory_context,
+        "retrieved_memories": retrieved_memories,
     }
 
     manager.update_task_status(task_id, "RUNNING")
@@ -171,10 +206,7 @@ def resume_task(task_id: str, feedback: str = ""):
     config = make_graph_config(task_id, recursion_limit)
 
     if feedback.strip():
-        graph.update_state(
-            config,
-            {"human_feedback": feedback.strip(), "review_status": "pending"},
-        )
+        graph.update_state(config, {"human_feedback": feedback.strip(), "review_status": "pending"})
 
     manager.update_task_status(task_id, "RUNNING")
     started = time.perf_counter()
@@ -187,8 +219,8 @@ manager = get_task_manager()
 
 st.title("🌌 NEXUS — Multi-Agent Orchestration Control Deck")
 st.write(
-    "Run a real LangGraph workflow with a Gemini-backed supervisor, "
-    "specialist agents, a reviewer checkpoint and execution history."
+    "Run a Gemini-backed LangGraph workflow with specialist agents, "
+    "approved-report memory retrieval, a reviewer checkpoint and execution history."
 )
 
 with st.sidebar:
@@ -197,7 +229,6 @@ with st.sidebar:
     model_name = st.text_input("Gemini model ID", value=default_model)
     recursion_limit = st.slider("Graph recursion limit", 5, 60, 25)
     st.caption("Execution mode: synchronous LangGraph run in this Streamlit process.")
-
     api_configured = bool(os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY"))
     if api_configured:
         st.success("Gemini API key detected")
@@ -213,14 +244,10 @@ with tab_workspace:
     st.subheader("Submit New Mission")
     user_prompt = st.text_area(
         "User request",
-        placeholder=(
-            "Example: Research renewable energy forecasting and explain what "
-            "analysis would be useful for an electricity-consumption dataset."
-        ),
+        placeholder="Example: Research renewable energy forecasting and explain useful analysis for an electricity dataset.",
         height=110,
         key="nexus_user_request",
     )
-
     launch = st.button(
         "Launch Orchestrator Task",
         type="primary",
@@ -232,13 +259,10 @@ with tab_workspace:
         else:
             task_id = manager.create_task(
                 user_prompt.strip(),
-                metadata={
-                    "model_name": model_name.strip(),
-                    "recursion_limit": int(recursion_limit),
-                },
+                metadata={"model_name": model_name.strip(), "recursion_limit": int(recursion_limit)},
             )
             st.session_state["active_task_id"] = task_id
-            with st.spinner("Executing the LangGraph workflow..."):
+            with st.spinner("Retrieving relevant memory and executing the LangGraph workflow..."):
                 try:
                     _, status = run_task(
                         task_id, user_prompt.strip(), model_name.strip(), int(recursion_limit)
@@ -258,9 +282,21 @@ with tab_workspace:
         st.subheader("Current Mission")
         st.write(f"**Task ID:** {active_task['task_id']}")
         st.write(f"**Status:** {active_task['status']}")
-
         task_result = active_task.get("result") or {}
         state = task_result.get("state") or {}
+
+        retrieved = state.get("retrieved_memories") or task_result.get("retrieved_memories") or []
+        with st.expander(f"🧠 Retrieved memories ({len(retrieved)})", expanded=bool(retrieved)):
+            if retrieved:
+                for item in retrieved:
+                    metadata = item.get("metadata") or {}
+                    st.markdown(
+                        f"**{metadata.get('task_id') or item.get('id', 'unknown')}** "
+                        f"· distance: {item.get('distance', 'n/a')}"
+                    )
+                    st.caption(str(item.get("document") or "")[:500])
+            else:
+                st.info("No sufficiently close approved report memories were injected into this mission.")
 
         if active_task["status"] == "WAITING_FOR_APPROVAL":
             st.warning(
@@ -281,7 +317,6 @@ with tab_workspace:
                 continue_with_feedback = st.button(
                     "Send Guidance & Continue", key=f"guidance_{active_task_id}"
                 )
-
             if continue_without_feedback or continue_with_feedback:
                 with st.spinner("Resuming the saved LangGraph thread..."):
                     try:
@@ -312,13 +347,8 @@ with tab_workspace:
         if state:
             st.caption(f"Elapsed execution time: {task_result.get('elapsed_seconds', 0)} seconds")
             with st.expander("Actual execution log", expanded=True):
-                logs = state.get("execution_log") or []
-                if logs:
-                    for entry in logs:
-                        st.write("• " + str(entry))
-                else:
-                    st.info("No agent log entries were recorded.")
-
+                for entry in state.get("execution_log") or []:
+                    st.write("• " + str(entry))
             with st.expander("Agent outputs"):
                 outputs = state.get("agent_outputs") or {}
                 if outputs:
@@ -327,35 +357,28 @@ with tab_workspace:
                         st.write(output)
                 else:
                     st.info("No agent outputs available yet.")
-
             if state.get("human_feedback"):
                 st.info("Human/reviewer feedback: " + str(state["human_feedback"]))
             if state.get("final_report"):
                 st.subheader("Final Report")
                 st.markdown(state["final_report"])
             if state.get("review_status") == "needs_revision":
-                st.warning(
-                    "The reviewer did not approve this report. Treat its feedback "
-                    "as an outstanding revision, not a completed task."
-                )
+                st.warning("The reviewer did not approve this report. Treat its feedback as an outstanding revision.")
 
     st.divider()
     st.subheader("Recent Tasks")
     recent_tasks = manager.list_tasks(limit=10)
     if recent_tasks:
         for task in recent_tasks:
-            st.write(
-                f"**{task['task_id']}** · {task['status']} · "
-                f"{task['user_request'][:100]}"
-            )
+            st.write(f"**{task['task_id']}** · {task['status']} · {task['user_request'][:100]}")
     else:
         st.caption("No tasks have been run in this app process yet.")
 
 with tab_memory:
     st.subheader("🧠 Approved Report Memory")
     st.caption(
-        "Semantic archive of completed, reviewer-approved reports. "
-        "Retrieved memories are not yet automatically injected into agent prompts."
+        "Approved reports are archived in ChromaDB. New missions retrieve close matches "
+        "and pass their content to the Researcher and Analyst agents."
     )
     memory_query = st.text_input("Search saved reports", placeholder="e.g. renewable energy forecasting")
     if st.button("Search Memory"):
@@ -363,14 +386,19 @@ with tab_memory:
             st.warning("Enter a search query.")
         else:
             try:
-                memories = get_memory_store().query_memories(memory_query.strip(), n_results=5)
+                memories = get_memory_store().query_memories(
+                    memory_query.strip(), n_results=5, max_distance=None, approved_only=True
+                )
                 if memories:
                     for item in memories:
-                        with st.expander(f"Memory: {item['id']}"):
+                        with st.expander(
+                            f"Memory: {item['id']} · distance {item.get('distance', 'n/a')}"
+                        ):
                             st.write(item["document"])
                             st.json(item.get("metadata") or {})
+                    st.caption("Lower L2 distance means a closer embedding match. This is a ranking signal, not a calibrated probability.")
                 else:
-                    st.info("No matching saved reports were found.")
+                    st.info("No approved report memories were found.")
             except Exception as exc:
                 st.error(f"Memory search failed: {exc}")
 
@@ -382,20 +410,15 @@ with tab_evaluation:
     failed = sum(task["status"] == "FAILED" for task in tasks)
     completed_times = [
         float((task.get("result") or {}).get("elapsed_seconds", 0.0))
-        for task in tasks
-        if task["status"] in ("SUCCESS", "NEEDS_REVISION")
+        for task in tasks if task["status"] in ("SUCCESS", "NEEDS_REVISION")
     ]
     average_seconds = sum(completed_times) / len(completed_times) if completed_times else 0.0
-
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Tasks in this process", total)
     c2.metric("Reviewer-approved", successful)
     c3.metric("Failed", failed)
     c4.metric("Average runtime", f"{average_seconds:.2f}s")
-    st.caption(
-        "Calculated from actual task records in the current Streamlit process. "
-        "These are runtime measurements, not benchmark or model-quality scores."
-    )
+    st.caption("These are actual process-level runtime measurements, not agent-quality benchmark scores.")
     if tasks:
         st.dataframe(
             [
