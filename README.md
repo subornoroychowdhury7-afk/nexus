@@ -100,6 +100,10 @@ The initial graph invocation runs until it reaches interrupt_before reviewer. Th
 
 The reviewer then returns either approved or needs_revision. Only an approved report is marked SUCCESS and archived.
 
+## ChromaDB tokenizer compatibility
+
+The requirements file constrains `tokenizers` to `>=0.13.2,<1`. ChromaDB's bundled default ONNX MiniLM embedding function currently uses tokenizer APIs removed in `tokenizers` 1.0. The constraint avoids the `enable_truncation` AttributeError during report upserts. The CI suite includes a ChromaDB upsert-and-query integration test to catch regressions.
+
 ## Checkpoint persistence
 
 The current InMemorySaver is intended for local demonstration. It is not durable storage. A process restart clears paused tasks and their checkpoints. For a production deployment, replace it with a database-backed LangGraph checkpointer and use a shared persistent task store.
