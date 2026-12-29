@@ -5,38 +5,80 @@
     {
       "name": "General electricity forecasting",
       "query": "Research machine learning methods for electricity consumption forecasting, including weather features, lag features, and model evaluation.",
-      "relevant_memory_ids": ["task_03cb505446", "task_5fa2cdd361"],
-      "irrelevant_memory_ids": ["task_217fbd739a", "task_9de2beccfe", "task_5f3b1290ba"]
+      "relevant_memory_ids": [
+        "task_03cb505446",
+        "task_5fa2cdd361"
+      ],
+      "irrelevant_memory_ids": [
+        "task_217fbd739a",
+        "task_9de2beccfe",
+        "task_5f3b1290ba"
+      ]
     },
     {
       "name": "Short-term smart-grid load forecasting",
       "query": "Explain advanced short-term electricity load forecasting horizons, smart-grid models, calendar and weather inputs, RMSE, MAE, and operational issues.",
-      "relevant_memory_ids": ["task_03cb505446", "task_5fa2cdd361"],
-      "irrelevant_memory_ids": ["task_217fbd739a", "task_9de2beccfe", "task_5f3b1290ba"]
+      "relevant_memory_ids": [
+        "task_03cb505446",
+        "task_5fa2cdd361"
+      ],
+      "irrelevant_memory_ids": [
+        "task_217fbd739a",
+        "task_9de2beccfe",
+        "task_5f3b1290ba"
+      ]
     },
     {
       "name": "General plant disease image classification",
       "query": "Compare CNNs and Vision Transformers for classifying plant diseases from leaf images. Discuss PlantVillage, PlantDoc, image augmentation, and macro F1.",
-      "relevant_memory_ids": ["task_217fbd739a"],
-      "irrelevant_memory_ids": ["task_03cb505446", "task_5fa2cdd361", "task_9de2beccfe", "task_5f3b1290ba"]
+      "relevant_memory_ids": [
+        "task_217fbd739a",
+        "task_9de2beccfe",
+        "task_5f3b1290ba"
+      ],
+      "irrelevant_memory_ids": [
+        "task_03cb505446",
+        "task_5fa2cdd361"
+      ]
     },
     {
       "name": "Tomato leaf disease model comparison",
       "query": "Compare deep learning architectures for tomato leaf disease recognition, including ResNet, EfficientNet, MobileNet, and Vision Transformers.",
-      "relevant_memory_ids": ["task_217fbd739a", "task_9de2beccfe", "task_5f3b1290ba"],
-      "irrelevant_memory_ids": ["task_03cb505446", "task_5fa2cdd361"]
+      "relevant_memory_ids": [
+        "task_217fbd739a",
+        "task_9de2beccfe",
+        "task_5f3b1290ba"
+      ],
+      "irrelevant_memory_ids": [
+        "task_03cb505446",
+        "task_5fa2cdd361"
+      ]
     },
     {
       "name": "Mobile-ready tomato classifier",
       "query": "Design a lightweight tomato leaf disease classifier for phones using MobileNetV3, EfficientNet, transfer learning, class-balanced training, quantization, and on-device inference.",
-      "relevant_memory_ids": ["task_9de2beccfe", "task_5f3b1290ba"],
-      "irrelevant_memory_ids": ["task_03cb505446", "task_5fa2cdd361", "task_217fbd739a"]
+      "relevant_memory_ids": [
+        "task_217fbd739a",
+        "task_9de2beccfe",
+        "task_5f3b1290ba"
+      ],
+      "irrelevant_memory_ids": [
+        "task_03cb505446",
+        "task_5fa2cdd361"
+      ]
     },
     {
       "name": "Tomato field deployment",
       "query": "Plan an edge deployment pipeline for detecting healthy tomato leaves, Early Blight, and Late Blight from smartphone photos, including INT8 conversion and TFLite.",
-      "relevant_memory_ids": ["task_5f3b1290ba", "task_9de2beccfe"],
-      "irrelevant_memory_ids": ["task_03cb505446", "task_5fa2cdd361", "task_217fbd739a"]
+      "relevant_memory_ids": [
+        "task_217fbd739a",
+        "task_9de2beccfe",
+        "task_5f3b1290ba"
+      ],
+      "irrelevant_memory_ids": [
+        "task_03cb505446",
+        "task_5fa2cdd361"
+      ]
     }
   ]
 }
