@@ -210,13 +210,16 @@ class ChromaConnectionTests(unittest.TestCase):
         ):
             first = threading.Thread(target=create_client, name="first-client")
             second = threading.Thread(target=create_client, name="second-client")
-            first.start()
-            self.assertTrue(first_constructor_started.wait(timeout=5))
-            second.start()
-            self.assertTrue(second_lock_attempted.wait(timeout=5))
-            release_first_constructor.set()
-            first.join(timeout=5)
-            second.join(timeout=5)
+            try:
+                first.start()
+                self.assertTrue(first_constructor_started.wait(timeout=5))
+                second.start()
+                self.assertTrue(second_lock_attempted.wait(timeout=5))
+            finally:
+                release_first_constructor.set()
+                for thread in (first, second):
+                    if thread.ident is not None:
+                        thread.join(timeout=5)
 
         self.assertFalse(first.is_alive(), "First constructor thread did not finish")
         self.assertFalse(second.is_alive(), "Second constructor thread did not finish")
