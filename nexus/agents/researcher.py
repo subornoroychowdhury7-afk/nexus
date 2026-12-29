@@ -2,7 +2,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_google_genai import ChatGoogleGenerativeAI
 
 
-def get_researcher_node(llm_model_name: str = "gemini-2.5-flash"):
+def get_researcher_node(llm_model_name: str = "gemini-3.5-flash-lite"):
     llm = ChatGoogleGenerativeAI(model=llm_model_name, temperature=0.2)
 
     prompt = ChatPromptTemplate.from_messages(
