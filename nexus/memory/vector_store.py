@@ -5,11 +5,49 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 import chromadb
-from chromadb.config import Settings
+import httpx
+from chromadb.api.client import Client as ChromaClient
+from chromadb.api.fastapi import FastAPI as ChromaFastAPI
+from chromadb.config import DEFAULT_DATABASE, DEFAULT_TENANT, Settings
 
 
 DEFAULT_APPROVED_MEMORY_MAX_DISTANCE = 1.0
 COLLECTION_NAME = "nexus_execution_history"
+DEFAULT_CHROMA_REQUEST_TIMEOUT_SECONDS = 15.0
+MAX_CHROMA_REQUEST_TIMEOUT_SECONDS = 120.0
+
+
+def get_chroma_request_timeout_seconds(raw_value: Optional[str] = None) -> float:
+    """Return a bounded HTTP deadline for every remote Chroma request."""
+    if raw_value is None:
+        raw_value = os.getenv("CHROMA_REQUEST_TIMEOUT_SECONDS")
+    if raw_value is None or not str(raw_value).strip():
+        return DEFAULT_CHROMA_REQUEST_TIMEOUT_SECONDS
+    try:
+        timeout = float(raw_value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("CHROMA_REQUEST_TIMEOUT_SECONDS must be a number between 1 and 120.") from exc
+    if not math.isfinite(timeout) or not 1.0 <= timeout <= MAX_CHROMA_REQUEST_TIMEOUT_SECONDS:
+        raise ValueError("CHROMA_REQUEST_TIMEOUT_SECONDS must be between 1 and 120.")
+    return timeout
+
+
+class BoundedFastAPI(ChromaFastAPI):
+    """Chroma 1.5.x HTTP API with finite timeouts, including startup requests."""
+
+    def __init__(self, system: Any):
+        super().__init__(system)
+        previous_session = self._session
+        verify = self._settings.chroma_server_ssl_verify
+        session_kwargs: Dict[str, Any] = {
+            "timeout": httpx.Timeout(get_chroma_request_timeout_seconds()),
+            "limits": self.http_limits,
+        }
+        if verify is not None:
+            session_kwargs["verify"] = verify
+        self._session = httpx.Client(**session_kwargs)
+        self._session.headers.update(previous_session.headers)
+        previous_session.close()
 
 
 def get_approved_memory_max_distance(raw_value: Optional[str] = None) -> float:
@@ -35,69 +73,70 @@ def _env_bool(name: str, default: bool) -> bool:
 
 
 def _build_client(persist_dir: str):
-    """Build a private-network HTTP client when configured, otherwise local storage.
+    """Build a bounded remote Chroma client or a local persistent development client.
 
-    For hosted deployments, point CHROMA_HOST at a private Chroma server and
-    mount that server's data directory on persistent storage. Do not expose an
-    unauthenticated Chroma server to the public internet.
+    The remote client accepts a hostname, host:port, or a full HTTP(S) URL,
+    including a reverse-proxy path prefix supported by Chroma's URL resolver.
     """
     raw_host = os.getenv("CHROMA_HOST", "").strip()
     if not raw_host:
-        path = os.getenv("NEXUS_CHROMA_PATH", persist_dir)
-        Path(path).expanduser().mkdir(parents=True, exist_ok=True)
-        return chromadb.PersistentClient(path=str(Path(path).expanduser())), {
+        path = os.getenv("NEXUS_CHROMA_PATH") or persist_dir
+        resolved_path = Path(path).expanduser()
+        resolved_path.mkdir(parents=True, exist_ok=True)
+        return chromadb.PersistentClient(path=str(resolved_path)), {
             "mode": "local-persistent",
-            "target": str(Path(path).expanduser()),
+            "target": str(resolved_path),
             "durable": False,
             "description": "Local disk storage. It survives process restarts on this machine, "
             "but may be lost when a hosted app is rebuilt or moved.",
         }
 
-    # Accept either a hostname, host:port, or a full http(s) URL.
     explicit_ssl = os.getenv("CHROMA_SSL")
-    default_scheme = "https" if explicit_ssl and _env_bool("CHROMA_SSL", False) else "http"
-    parsed = urlparse(raw_host if "://" in raw_host else f"{default_scheme}://{raw_host}")
-    if not parsed.hostname:
-        raise ValueError("CHROMA_HOST must be a hostname, host:port, or http(s) URL.")
+    explicit_ssl_set = explicit_ssl is not None and explicit_ssl.strip() != ""
+    default_scheme = "https" if explicit_ssl_set and _env_bool("CHROMA_SSL", False) else "http"
+    has_scheme = "://" in raw_host
+    parsed = urlparse(raw_host if has_scheme else f"{default_scheme}://{raw_host}")
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("CHROMA_HOST must be a hostname, host:port, or full http(s) URL.")
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError("CHROMA_HOST must not contain credentials, a query string, or a fragment.")
 
-    ssl_enabled = (
-        _env_bool("CHROMA_SSL", parsed.scheme == "https")
-        if explicit_ssl is not None
-        else parsed.scheme == "https"
-    )
-    port = int(os.getenv("CHROMA_PORT") or parsed.port or (443 if ssl_enabled else 8000))
+    ssl_enabled = _env_bool("CHROMA_SSL", parsed.scheme == "https") if explicit_ssl_set else parsed.scheme == "https"
+    if has_scheme and ssl_enabled != (parsed.scheme == "https"):
+        raise ValueError("CHROMA_SSL conflicts with the scheme in CHROMA_HOST.")
+    host_argument = raw_host.rstrip("/") if has_scheme else parsed.hostname
+    default_port = 443 if ssl_enabled else (80 if has_scheme else 8000)
+    port = int(os.getenv("CHROMA_PORT") or parsed.port or default_port)
+
     auth_token = os.getenv("CHROMA_AUTH_TOKEN", "").strip()
     require_auth = _env_bool("CHROMA_REQUIRE_AUTH", False)
     if require_auth and not auth_token:
         raise ValueError("CHROMA_REQUIRE_AUTH is enabled, but CHROMA_AUTH_TOKEN is missing.")
-
-    settings = Settings()
-    if auth_token:
-        settings = Settings(
-            chroma_client_auth_provider="chromadb.auth.token_authn.TokenAuthClientProvider",
-            chroma_client_auth_credentials=auth_token,
+    if auth_token and not ssl_enabled:
+        raise ValueError(
+            "CHROMA_AUTH_TOKEN requires TLS. Set CHROMA_SSL=true and use an https:// CHROMA_HOST."
         )
 
-    kwargs: Dict[str, Any] = {
-        "host": parsed.hostname,
-        "port": port,
-        "ssl": ssl_enabled,
-        "settings": settings,
-    }
-    tenant = os.getenv("CHROMA_TENANT", "").strip()
-    database = os.getenv("CHROMA_DATABASE", "").strip()
-    if tenant:
-        kwargs["tenant"] = tenant
-    if database:
-        kwargs["database"] = database
+    settings = Settings(
+        chroma_api_impl="nexus.memory.vector_store.BoundedFastAPI",
+        chroma_server_host=host_argument,
+        chroma_server_http_port=port,
+        chroma_server_ssl_enabled=ssl_enabled,
+    )
+    if auth_token:
+        settings.chroma_client_auth_provider = "chromadb.auth.token_authn.TokenAuthClientProvider"
+        settings.chroma_client_auth_credentials = auth_token
 
-    client = chromadb.HttpClient(**kwargs)
+    tenant = os.getenv("CHROMA_TENANT", "").strip() or DEFAULT_TENANT
+    database = os.getenv("CHROMA_DATABASE", "").strip() or DEFAULT_DATABASE
+    client = ChromaClient(tenant=tenant, database=database, settings=settings)
     return client, {
         "mode": "remote-server",
         "target": f"{parsed.hostname}:{port}",
         "durable": True,
-        "description": "Connected to a remote Chroma server. Durability depends on that server's "
-        "persistent storage and backup configuration.",
+        "request_timeout_seconds": get_chroma_request_timeout_seconds(),
+        "description": "Connected to a remote Chroma server with bounded request timeouts. "
+        "Durability depends on that server's persistent storage and backup configuration.",
     }
 
 
@@ -221,32 +260,48 @@ class NexusMemoryStore:
         """Insert starter archive reports only when their IDs are not already approved.
 
         Existing approved reports are never overwritten by the starter snapshot.
-        A legacy record with a matching ID but a non-approved type is replaced by
-        the verified approved snapshot so it can participate in retrieval.
+        Any existing ID is left untouched, including legacy or non-approved records.
+        Insert-only writes also protect a concurrent restore from being overwritten.
         """
-        valid = [
-            record
-            for record in records
-            if isinstance(record, dict)
-            and str(record.get("id") or "").strip()
-            and str(record.get("document") or "").strip()
-            and isinstance(record.get("metadata"), dict)
-            and record["metadata"].get("type") == "approved_final_report"
-        ]
+        normalized_by_id: Dict[str, Dict[str, Any]] = {}
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            memory_id = str(record.get("id") or "").strip()
+            document = str(record.get("document") or "").strip()
+            metadata = record.get("metadata")
+            if (
+                not memory_id
+                or not document
+                or not isinstance(metadata, dict)
+                or metadata.get("type") != "approved_final_report"
+            ):
+                continue
+            normalized_by_id.setdefault(
+                memory_id,
+                {
+                    "id": memory_id,
+                    "document": document,
+                    "metadata": {str(key): str(value) for key, value in metadata.items()},
+                },
+            )
+
+        valid = list(normalized_by_id.values())
         if not valid:
             return 0
 
-        ids = [str(record["id"]) for record in valid]
+        ids = [record["id"] for record in valid]
         existing = self.collection.get(ids=ids, include=["metadatas"])
-        existing_ids = existing.get("ids") or []
-        existing_metadatas = existing.get("metadatas") or []
-        existing_types = {
-            str(memory_id): (metadata or {}).get("type")
-            for memory_id, metadata in zip(existing_ids, existing_metadatas)
-        }
-        missing_or_unapproved = [
-            record
-            for record in valid
-            if existing_types.get(str(record["id"])) != "approved_final_report"
-        ]
-        return self.import_approved_memories(missing_or_unapproved)
+        existing_ids = set(str(memory_id) for memory_id in (existing.get("ids") or []))
+        missing = [record for record in valid if record["id"] not in existing_ids]
+        if not missing:
+            return 0
+
+        # Chroma add is insert-only: if a restore or another seeder wins the race
+        # after the read above, this write cannot overwrite that existing record.
+        self.collection.add(
+            ids=[record["id"] for record in missing],
+            documents=[record["document"] for record in missing],
+            metadatas=[record["metadata"] for record in missing],
+        )
+        return len(missing)
