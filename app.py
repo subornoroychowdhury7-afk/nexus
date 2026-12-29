@@ -348,7 +348,9 @@ with st.sidebar:
         recursion_limit = st.slider("Workflow step limit", 5, 60, 25)
         st.caption("Missions run synchronously in this app process. A paused review cannot survive an app-process restart yet.")
     if st.button("Refresh system status", use_container_width=True):
-        st.cache_resource.clear()
+        # Refresh only the memory connection; do not discard in-process tasks
+        # or LangGraph objects as a side effect of checking service health.
+        get_memory_store.clear()
         st.rerun()
 
 
