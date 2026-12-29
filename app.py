@@ -214,9 +214,10 @@ def update_after_graph_run(
     config: dict[str, Any],
     fallback_state: Any,
     elapsed_this_run: float,
+    owner_id: str,
 ):
     state, next_nodes = get_snapshot_state(graph, config, fallback_state)
-    current = manager.get_task(task_id) or {}
+    current = manager.get_task(task_id, owner_id=owner_id) or {}
     previous_result = current.get("result") or {}
     total_elapsed = float(previous_result.get("elapsed_seconds", 0.0)) + elapsed_this_run
     metadata = current.get("metadata") or {}
@@ -239,7 +240,7 @@ def update_after_graph_run(
         "last_error": None,
         "retrieved_memories": state.get("retrieved_memories", []),
     }
-    manager.update_task_status(task_id, status, result=result)
+    manager.update_task_status(task_id, status, result=result, owner_id=owner_id)
 
     if status == "SUCCESS":
         # Approved reports form a shared project reference library. Only a
@@ -262,7 +263,9 @@ def update_after_graph_run(
     return state, status
 
 
-def run_task(task_id: str, prompt: str, model_name: str, recursion_limit: int):
+def run_task(
+    task_id: str, prompt: str, model_name: str, recursion_limit: int, owner_id: str
+):
     manager = get_task_manager()
     graph = get_graph(model_name)
     config = make_graph_config(task_id, recursion_limit)
@@ -298,11 +301,11 @@ def run_task(task_id: str, prompt: str, model_name: str, recursion_limit: int):
         "retrieved_memories": retrieved_memories,
     }
 
-    manager.update_task_status(task_id, "RUNNING")
+    manager.update_task_status(task_id, "RUNNING", owner_id=owner_id)
     started = time.perf_counter()
     output = graph.invoke(initial_state, config=config)
     elapsed = time.perf_counter() - started
-    return update_after_graph_run(manager, task_id, graph, config, output, elapsed)
+    return update_after_graph_run(manager, task_id, graph, config, output, elapsed, owner_id)
 
 
 def resume_task(task_id: str, feedback: str = "", owner_id: str = ""):
@@ -322,11 +325,11 @@ def resume_task(task_id: str, feedback: str = "", owner_id: str = ""):
     if feedback.strip():
         graph.update_state(config, {"human_feedback": feedback.strip(), "review_status": "pending"})
 
-    manager.update_task_status(task_id, "RUNNING")
+    manager.update_task_status(task_id, "RUNNING", owner_id=owner_id)
     started = time.perf_counter()
     output = graph.invoke(None, config=config)
     elapsed = time.perf_counter() - started
-    return update_after_graph_run(manager, task_id, graph, config, output, elapsed)
+    return update_after_graph_run(manager, task_id, graph, config, output, elapsed, owner_id)
 
 
 def status_summary(status: str) -> tuple[str, float]:
@@ -452,6 +455,7 @@ with tab_start:
                         user_prompt.strip(),
                         selected_model or default_model,
                         selected_limit,
+                        owner_id=session_owner_id,
                     )
                     if status == "WAITING_FOR_APPROVAL":
                         st.info("The specialist agents have prepared a draft. It is ready for your review.")
