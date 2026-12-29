@@ -21,7 +21,7 @@ def load_relevance_benchmark(path: Path = BENCHMARK_PATH) -> List[Dict[str, Any]
 
 
 def score_threshold(samples: Iterable[Dict[str, Any]], threshold: float) -> Dict[str, Any]:
-    """Score one L2 threshold against human-labeled query/report pairs."""
+    """Score one L2 threshold against explicitly human-labeled query/report pairs."""
     tp = fp = tn = fn = 0
     for sample in samples:
         predicted = float(sample["distance"]) <= float(threshold)
@@ -69,8 +69,7 @@ def evaluate_thresholds(
     if thresholds is None:
         candidates = {0.0}
         for sample in samples:
-            distance = float(sample["distance"])
-            candidates.add(distance)
+            candidates.add(float(sample["distance"]))
         thresholds = sorted(candidates)
 
     scored = [
@@ -79,7 +78,8 @@ def evaluate_thresholds(
     ]
     eligible = [
         item for item in scored
-        if item["precision"] >= min_precision and item["true_positives"] + item["false_positives"] > 0
+        if item["precision"] >= min_precision
+        and item["true_positives"] + item["false_positives"] > 0
     ]
     recommendation = None
     if eligible:
@@ -100,7 +100,13 @@ def calibrate_archive(
     cases: Optional[List[Dict[str, Any]]] = None,
     min_precision: float = DEFAULT_MIN_PRECISION,
 ) -> Dict[str, Any]:
-    """Run labeled benchmark prompts against every approved report in ChromaDB."""
+    """Run labeled benchmark prompts against approved reports in ChromaDB.
+
+    Only explicitly labeled positives and negatives affect precision/recall.
+    Newly archived, unlabeled reports are ignored until benchmark labels are
+    reviewed. This prevents a growing archive from silently turning unknown
+    reports into false-negative relevance labels.
+    """
     cases = cases if cases is not None else load_relevance_benchmark()
     archive = memory_store.list_approved_memories()
     archive_ids = {str(item["id"]) for item in archive}
@@ -109,18 +115,34 @@ def calibrate_archive(
     completed_cases = []
     skipped_cases = []
     for case in cases:
-        expected = {str(item) for item in case.get("expected_memory_ids", [])}
-        missing = sorted(expected - archive_ids)
-        if missing:
+        relevant_ids = {str(item) for item in case.get("relevant_memory_ids", [])}
+        irrelevant_ids = {str(item) for item in case.get("irrelevant_memory_ids", [])}
+
+        overlap = sorted(relevant_ids & irrelevant_ids)
+        missing_relevant = sorted(relevant_ids - archive_ids)
+        if overlap:
             skipped_cases.append(
-                {"name": case.get("name", "unnamed"), "missing_expected_ids": missing}
+                {"name": case.get("name", "unnamed"), "overlapping_labels": overlap}
+            )
+            continue
+        if missing_relevant:
+            skipped_cases.append(
+                {"name": case.get("name", "unnamed"), "missing_relevant_ids": missing_relevant}
+            )
+            continue
+        if not relevant_ids or not irrelevant_ids:
+            skipped_cases.append(
+                {
+                    "name": case.get("name", "unnamed"),
+                    "reason": "Each benchmark case needs at least one labeled relevant and irrelevant report.",
+                }
             )
             continue
 
         query = str(case.get("query") or "").strip()
-        if not query or not expected:
+        if not query:
             skipped_cases.append(
-                {"name": case.get("name", "unnamed"), "reason": "Missing query or relevance labels."}
+                {"name": case.get("name", "unnamed"), "reason": "Missing benchmark query."}
             )
             continue
 
@@ -131,7 +153,7 @@ def calibrate_archive(
             approved_only=True,
         )
         returned_ids = {str(item["id"]) for item in results}
-        if not expected.issubset(returned_ids):
+        if not relevant_ids.issubset(returned_ids):
             skipped_cases.append(
                 {
                     "name": case.get("name", "unnamed"),
@@ -140,18 +162,27 @@ def calibrate_archive(
             )
             continue
 
+        labeled_ids = relevant_ids | irrelevant_ids
+        case_samples = 0
         for item in results:
-            if item.get("distance") is None:
+            memory_id = str(item["id"])
+            if item.get("distance") is None or memory_id not in labeled_ids:
                 continue
             samples.append(
                 {
                     "query_name": case.get("name", "unnamed"),
-                    "memory_id": str(item["id"]),
+                    "memory_id": memory_id,
                     "distance": float(item["distance"]),
-                    "relevant": str(item["id"]) in expected,
+                    "relevant": memory_id in relevant_ids,
                 }
             )
-        completed_cases.append(case.get("name", "unnamed"))
+            case_samples += 1
+        if case_samples:
+            completed_cases.append(case.get("name", "unnamed"))
+        else:
+            skipped_cases.append(
+                {"name": case.get("name", "unnamed"), "reason": "No labeled reports returned."}
+            )
 
     positives = sum(bool(item["relevant"]) for item in samples)
     negatives = len(samples) - positives
@@ -166,6 +197,11 @@ def calibrate_archive(
         "sample_pairs": len(samples),
         "positive_pairs": positives,
         "negative_pairs": negatives,
+        "unlabeled_reports_ignored": len(archive_ids - {
+            str(item)
+            for case in cases
+            for item in (case.get("relevant_memory_ids", []) + case.get("irrelevant_memory_ids", []))
+        }),
         "completed_cases": completed_cases,
         "skipped_cases": skipped_cases,
         "minimum_pairs": MIN_CALIBRATION_PAIRS,
