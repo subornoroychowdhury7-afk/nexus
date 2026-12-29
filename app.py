@@ -242,11 +242,22 @@ def update_after_graph_run(
     manager.update_task_status(task_id, status, result=result)
 
     if status == "SUCCESS":
-        try:
-            save_report_memory(task_id, state.get("final_report", ""), model_name)
-        except Exception as exc:
-            result["memory_warning"] = str(exc)
+        # Approved reports form a shared project reference library. Only a
+        # server-authenticated administrator may publish new records to it.
+        admin_token = st.session_state.get("nexus_admin_token_input", "")
+        if not is_admin_authorized(admin_token):
+            result["memory_warning"] = (
+                "The report was approved but was not published to shared memory. "
+                "An administrator must authenticate before archive writes are enabled."
+            )
             manager.update_task_status(task_id, status, result=result)
+        else:
+            try:
+                save_report_memory(task_id, state.get("final_report", ""), model_name)
+                clear_calibration_result()
+            except Exception as exc:
+                result["memory_warning"] = str(exc)
+                manager.update_task_status(task_id, status, result=result)
 
     return state, status
 
@@ -450,7 +461,11 @@ with tab_start:
                         st.warning(f"Mission status: {status.replace('_', ' ').lower()}.")
                 except Exception as exc:
                     manager.update_task_status(
-                        task_id, "FAILED", result={"last_error": str(exc)}, error=str(exc)
+                        task_id,
+                        "FAILED",
+                        result={"last_error": str(exc)},
+                        error=str(exc),
+                        owner_id=session_owner_id,
                     )
                     st.error(f"NEXUS could not complete this mission: {exc}")
 
@@ -530,6 +545,7 @@ with tab_start:
                             "FAILED",
                             result={"last_error": str(exc)},
                             error=str(exc),
+                            owner_id=session_owner_id,
                         )
                         st.error(f"Could not resume the review: {exc}")
                 st.rerun()
@@ -601,7 +617,7 @@ with tab_how:
         - Coordinates a Supervisor, Researcher, Analyst, and Reviewer through a LangGraph workflow.
         - Retrieves relevant, reviewer-approved reports from ChromaDB and shows which reports were used.
         - Pauses before review so you can inspect the work and send guidance.
-        - Saves reviewer-approved final reports to the memory archive.
+        - Lets an authenticated administrator publish reviewer-approved final reports to the shared memory archive.
 
         **Current boundaries**
         - The Researcher currently produces model-assisted research synthesis; a live web-search tool is not connected.
@@ -619,8 +635,9 @@ with tab_how:
 with tab_memory:
     st.subheader("🧠 Approved report library")
     st.write(
-        "This is NEXUS's long-term reference shelf. Only reports approved by the Reviewer are "
-        "eligible for automatic retrieval."
+        "This is NEXUS's shared project reference shelf. Reports published here may be retrieved "
+        "as context for other users' missions, so do not include personal, private, or confidential "
+        "information in a mission. Only reviewer-approved reports are eligible for retrieval."
     )
 
     try:
