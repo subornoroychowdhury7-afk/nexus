@@ -212,7 +212,6 @@ app.py
 render.yaml
 chroma/
   Dockerfile
-  start.sh
 data/
   approved_reports_seed.json
 nexus/
