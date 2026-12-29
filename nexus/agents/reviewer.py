@@ -17,7 +17,7 @@ class ReviewerDecision(BaseModel):
     )
 
 
-def get_reviewer_node(llm_model_name: str = "gemini-2.5-flash"):
+def get_reviewer_node(llm_model_name: str = "gemini-3.5-flash-lite"):
     llm = ChatGoogleGenerativeAI(model=llm_model_name, temperature=0.1)
     structured_llm = llm.with_structured_output(ReviewerDecision)
 
