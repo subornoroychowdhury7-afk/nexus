@@ -10,3 +10,5 @@ scikit-learn>=1.4.0
 matplotlib>=3.8.0
 plotly>=5.20.0
 celery[redis]>=5.4.0
+# ChromaDB's bundled ONNX embedding tokenizer still uses the pre-1.0 API.
+tokenizers>=0.13.2,<1
