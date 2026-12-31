@@ -25,21 +25,29 @@ def get_reviewer_node(llm_model_name: str = "gemini-3.5-flash-lite"):
         [
             (
                 "system",
-                "You are the NEXUS Quality Assurance Reviewer Agent. Compare agent "
-                "outputs with the original request. Check completeness, consistency, "
-                "unsupported claims and limitations. Do not claim that a source was "
-                "searched or a dataset analyzed unless the supplied outputs demonstrate "
-                "it. Consider human guidance carefully. Approve only when the available "
-                "evidence supports the report. If important work is missing, return "
-                "needs_revision and explain precisely what is missing.",
+                "You are the NEXUS Quality Assurance Reviewer Agent. Compare both "
+                "specialist outputs with the original request and human guidance. Check "
+                "completeness, consistency, unsupported claims and limitations. Do not "
+                "claim that a source was searched or a dataset analyzed unless the "
+                "supplied outputs demonstrate it. Approve only when the consolidated "
+                "report addresses the requested content. If there is previous reviewer "
+                "feedback, explicitly verify whether each item is now addressed in either "
+                "the Researcher briefing or Analyst findings. Do not repeat an old finding "
+                "as missing when the current outputs clearly contain it. The consolidated "
+                "report must integrate relevant material from both specialists, not omit "
+                "a correction simply because only one specialist discussed it. If an item "
+                "is still genuinely missing, return needs_revision with the exact gap.",
             ),
             (
                 "user",
                 "Original request: {user_request}\n\n"
                 "Researcher briefing:\n{researcher_out}\n\n"
                 "Analyst findings:\n{analyst_out}\n\n"
-                "Human review guidance:\n{human_feedback}\n\n"
-                "Return a structured review decision and consolidated report.",
+                "Original human review guidance:\n{human_feedback}\n\n"
+                "Previous Reviewer feedback; verify each item against the current outputs:\n"
+                "{previous_reviewer_feedback}\n\n"
+                "Return a structured review decision and a consolidated report. "
+                "Clearly distinguish proposed methods from computed results.",
             ),
         ]
     )
@@ -48,7 +56,7 @@ def get_reviewer_node(llm_model_name: str = "gemini-3.5-flash-lite"):
         user_req = state.get("user_request", "")
         outputs = state.get("agent_outputs", {})
         logs = state.get("execution_log", [])
-        completed = state.get("completed_agents", [])
+        completed = list(state.get("completed_agents", []))
 
         researcher_out = outputs.get("researcher", {}).get(
             "briefing", "No researcher output was supplied."
@@ -57,6 +65,7 @@ def get_reviewer_node(llm_model_name: str = "gemini-3.5-flash-lite"):
             "analysis", "No analyst output was supplied."
         )
         human_feedback = state.get("human_feedback") or "No additional human guidance."
+        previous_reviewer_feedback = state.get("reviewer_feedback") or "No previous reviewer feedback."
 
         decision = (prompt | structured_llm).invoke(
             {
@@ -64,6 +73,7 @@ def get_reviewer_node(llm_model_name: str = "gemini-3.5-flash-lite"):
                 "researcher_out": researcher_out,
                 "analyst_out": analyst_out,
                 "human_feedback": human_feedback,
+                "previous_reviewer_feedback": previous_reviewer_feedback,
             }
         )
 
@@ -73,7 +83,7 @@ def get_reviewer_node(llm_model_name: str = "gemini-3.5-flash-lite"):
         )
         return {
             "review_status": decision.review_status,
-            "human_feedback": decision.feedback,
+            "reviewer_feedback": decision.feedback,
             "final_report": decision.consolidated_report,
             "completed_agents": completed + ["reviewer"],
             "execution_log": logs + [new_log],

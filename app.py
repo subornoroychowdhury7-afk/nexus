@@ -295,6 +295,9 @@ def run_task(
         "task_status": {"overall": "RUNNING"},
         "review_status": "pending",
         "human_feedback": None,
+        "reviewer_feedback": None,
+        "revision_stage": "",
+        "revision_count": 0,
         "execution_log": [memory_log],
         "final_report": None,
         "memory_context": memory_context,
@@ -574,10 +577,17 @@ with tab_start:
             if active_task["status"] == "SUCCESS":
                 st.success("This approved report has been added to NEXUS memory, unless a save warning is shown above.")
 
+        if state.get("reviewer_feedback"):
+            feedback_label = (
+                "Reviewer feedback: "
+                if state.get("review_status") == "approved"
+                else "Previous Reviewer feedback to address: "
+            )
+            st.info(feedback_label + str(state["reviewer_feedback"]))
         if state.get("human_feedback"):
-            st.info("Reviewer guidance: " + str(state["human_feedback"]))
+            st.info("Your guidance for the Reviewer: " + str(state["human_feedback"]))
         if state.get("review_status") == "needs_revision":
-            st.warning("The Reviewer did not approve this version. Its feedback should be addressed before relying on the report.")
+            st.warning("The Reviewer did not approve this version. NEXUS will route the feedback through both specialist agents before the next review.")
 
         with st.expander("Technical details: agent outputs and execution log"):
             outputs = state.get("agent_outputs") or {}

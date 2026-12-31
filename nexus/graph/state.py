@@ -15,6 +15,9 @@ class NexusState(TypedDict):
     task_status: Dict[str, str]
     review_status: str
     human_feedback: Optional[str]
+    reviewer_feedback: Optional[str]
+    revision_stage: Optional[str]
+    revision_count: int
     execution_log: List[str]
     final_report: Optional[str]
     memory_context: Optional[str]
