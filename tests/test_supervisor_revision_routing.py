@@ -2,8 +2,6 @@ import unittest
 from unittest.mock import patch
 
 from langchain_core.messages import AIMessage
-from langchain_core.runnables import RunnableLambda
-
 from nexus.agents.reviewer import ReviewerDecision
 from nexus.agents.supervisor import SupervisorDecision, select_next_route
 from nexus.graph.builder import compile_nexus_graph
@@ -126,11 +124,21 @@ class SupervisorRevisionRoutingTests(unittest.TestCase):
             self.assertTrue(reviewer_decisions, "Reviewer was called more than twice.")
             return reviewer_decisions.pop(0)
 
+        class StubChatModel:
+            def __init__(self, response_fn, structured_fn=None):
+                self.response_fn = response_fn
+                self.structured_fn = structured_fn
+
+            def __call__(self, value):
+                return self.response_fn(value)
+
+            def with_structured_output(self, _schema):
+                if self.structured_fn is None:
+                    raise AssertionError("Structured output was not configured for this stub.")
+                return self.structured_fn
+
         def make_model(response_fn, structured_fn=None):
-            model = RunnableLambda(response_fn)
-            if structured_fn is not None:
-                model.with_structured_output = lambda _schema: RunnableLambda(structured_fn)
-            return model
+            return StubChatModel(response_fn, structured_fn)
 
         supervisor_model = make_model(
             lambda _value: AIMessage(content="unused"),
