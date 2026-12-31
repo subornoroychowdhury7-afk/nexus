@@ -578,7 +578,12 @@ with tab_start:
                 st.success("This approved report has been added to NEXUS memory, unless a save warning is shown above.")
 
         if state.get("reviewer_feedback"):
-            st.info("Previous Reviewer feedback to address: " + str(state["reviewer_feedback"]))
+            feedback_label = (
+                "Reviewer feedback: "
+                if state.get("review_status") == "approved"
+                else "Previous Reviewer feedback to address: "
+            )
+            st.info(feedback_label + str(state["reviewer_feedback"]))
         if state.get("human_feedback"):
             st.info("Your guidance for the Reviewer: " + str(state["human_feedback"]))
         if state.get("review_status") == "needs_revision":
