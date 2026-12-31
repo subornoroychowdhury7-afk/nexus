@@ -217,6 +217,23 @@ class SupervisorRevisionRoutingTests(unittest.TestCase):
         self.assertIn(reviewer_feedback, reviewer_prompts[1])
         self.assertIn("Revised researcher briefing", reviewer_prompts[1])
         self.assertIn("Revised analyst findings", reviewer_prompts[1])
+        self.assertEqual(
+            final_state["human_feedback"],
+            initial_state["human_feedback"],
+            "Reviewer feedback must not overwrite the original human guidance.",
+        )
+        agent_order = []
+        for entry in final_state["execution_log"]:
+            if "Researcher agent completed" in entry:
+                agent_order.append("researcher")
+            elif "Analyst agent completed" in entry:
+                agent_order.append("analyst")
+            elif "Reviewer completed quality review." in entry:
+                agent_order.append("reviewer")
+        self.assertEqual(
+            agent_order,
+            ["researcher", "analyst", "reviewer", "researcher", "analyst", "reviewer"],
+        )
         self.assertTrue(
             any("Reviewer completed quality review. Status: needs_revision." in entry
                 for entry in final_state["execution_log"])
