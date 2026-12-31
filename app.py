@@ -577,10 +577,12 @@ with tab_start:
             if active_task["status"] == "SUCCESS":
                 st.success("This approved report has been added to NEXUS memory, unless a save warning is shown above.")
 
+        if state.get("reviewer_feedback"):
+            st.info("Previous Reviewer feedback to address: " + str(state["reviewer_feedback"]))
         if state.get("human_feedback"):
-            st.info("Reviewer guidance: " + str(state["human_feedback"]))
+            st.info("Your guidance for the Reviewer: " + str(state["human_feedback"]))
         if state.get("review_status") == "needs_revision":
-            st.warning("The Reviewer did not approve this version. Its feedback should be addressed before relying on the report.")
+            st.warning("The Reviewer did not approve this version. NEXUS will route the feedback through both specialist agents before the next review.")
 
         with st.expander("Technical details: agent outputs and execution log"):
             outputs = state.get("agent_outputs") or {}
