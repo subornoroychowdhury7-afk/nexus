@@ -1,6 +1,6 @@
+from contextlib import contextmanager
 import importlib.metadata
 import tempfile
-from contextlib import contextmanager
 import unittest
 from unittest.mock import patch
 
@@ -180,7 +180,9 @@ class ChromaMemoryStoreTests(unittest.TestCase):
                 )
 
 
-    class TaskOwnershipTests(unittest.TestCase):
+
+
+class TaskOwnershipTests(unittest.TestCase):
     def setUp(self):
         self.manager = NexusTaskManager()
         with self.manager._tasks_lock:
@@ -224,7 +226,6 @@ class ChromaMemoryStoreTests(unittest.TestCase):
 
         self.manager.update_task_status(task_id, "SUCCESS", owner_id="session-a")
         self.assertEqual(self.manager.get_task(task_id, owner_id="session-a")["status"], "SUCCESS")
-
 
 if __name__ == "__main__":
     unittest.main()
